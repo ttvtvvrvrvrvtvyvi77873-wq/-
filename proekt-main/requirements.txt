@@ -12,9 +12,13 @@ pytest==8.3.3
 # ydb==3.18.10               # Yandex Cloud YDB Serverless (Always Free в РФ, 152-ФЗ)
 # psycopg[binary]==3.2.3     # PostgreSQL (Timeweb Cloud / Selectel / Yandex PG / Neon)
 
-# Опциональный тяжёлый ML-стек (DeepFace / ONNX / озвучка):
-# deepface==0.0.93
-# tensorflow==2.16.2
-# tf-keras==2.16.0
-# onnxruntime==1.19.2
+# ML-стек v6.0: ONNX ArcFace (insightface + onnxruntime) — точность ~99%, RAM ~800 МБ.
+# DeepFace / TensorFlow БОЛЬШЕ НЕ ИСПОЛЬЗУЮТСЯ (RAM 5 ГБ / CPU 100%) — не устанавливайте их.
+insightface==0.7.3
+onnxruntime==1.19.2
+
+# Liveness detection (blink через MediaPipe FaceMesh, опционально):
+# mediapipe==0.10.14
+
+# Озвучка уведомлений (опционально):
 # pyttsx3==2.98

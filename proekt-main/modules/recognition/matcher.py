@@ -1,17 +1,100 @@
 """
 Векторное описание и сравнение лиц (`modules/recognition/matcher.py`).
-Строит устойчивый к освещению 200-мерный дескриптор (CLAHE + HOG-lite + контраст + Lab)
-и набор из 4 эталонных ракурсов при регистрации человека.
+
+v6.0 — ONNX ArcFace (insightface + onnxruntime):
+- Если установлены `insightface` + `onnxruntime`, эмбеддинги строятся моделью
+  ArcFace (512d, точность ~99%, RAM ~800 МБ вместо ~5 ГБ у DeepFace/TensorFlow).
+- DeepFace / TensorFlow больше НЕ используются: тяжёлый стек можно не ставить.
+- Fallback без ONNX: лёгкий 200-мерный дескриптор (CLAHE + HOG-lite + контраст + Lab),
+  чтобы система оставалась работоспособной на минимальной установке (только OpenCV).
+
+DESCRIPTOR_VERSION автоматически зависит от активного движка:
+  3 = ONNX ArcFace (512d), 2 = классический 200d. Старые эталоны пересчитываются при старте.
 """
 
 from __future__ import annotations
 
+import logging
 import math
+import os
+import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import detector as _det
 
-DESCRIPTOR_VERSION = 2
+logger = logging.getLogger("matcher")
+
+# ---------------------------------------------------------------------------
+# ONNX ArcFace engine (insightface + onnxruntime)
+# ---------------------------------------------------------------------------
+
+ONNX_ENGINE_READY = False
+_ONNX_LOCK = threading.Lock()
+_ONNX_MODEL: Any = None
+_ONNX_PROBE_DONE = False
+
+# Ограничение потоков onnxruntime/OMP до 2 ядер — стабильный CPU даже на слабых ПК.
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("ONNXRUNTIME_NODE_INTER_OP_THREADS", "1")
+os.environ.setdefault("KMP_BLOCKTIME", "0")
+
+
+def _try_init_onnx_engine() -> Any:
+    """Ленивая инициализация insightface FaceAnalysis (buffalo_l, ONNX Runtime CPU)."""
+    global ONNX_ENGINE_READY, _ONNX_MODEL, _ONNX_PROBE_DONE
+    if _ONNX_PROBE_DONE:
+        return _ONNX_MODEL
+    with _ONNX_LOCK:
+        if _ONNX_PROBE_DONE:
+            return _ONNX_MODEL
+        _ONNX_PROBE_DONE = True
+        try:
+            from insightface.app import FaceAnalysis  # type: ignore
+            import onnxruntime as ort  # type: ignore  # noqa: F401
+
+            app = FaceAnalysis(
+                name="buffalo_l",
+                allowed_modules=["detection", "recognition"],
+                providers=["CPUExecutionProvider"],
+            )
+            app.prepare(ctx_id=-1, det_size=(320, 320))
+            _ONNX_MODEL = app
+            ONNX_ENGINE_READY = True
+            logger.info("ONNX ArcFace (insightface/buffalo_l, onnxruntime CPU) активен.")
+        except Exception as exc:  # insightface/onnxruntime не установлены или модель недоступна
+            _ONNX_MODEL = None
+            ONNX_ENGINE_READY = False
+            logger.info("ONNX-движок недоступен (%s), используется лёгкий 200d-дескриптор.", exc)
+    return _ONNX_MODEL
+
+
+def onnx_engine_status() -> Dict[str, Any]:
+    _try_init_onnx_engine()
+    return {"ready": ONNX_ENGINE_READY, "engine": "arcface-onnx" if ONNX_ENGINE_READY else "hog-lite-200d"}
+
+
+DESCRIPTOR_VERSION_CLASSIC = 2
+DESCRIPTOR_VERSION_ONNX = 3
+
+
+def _active_descriptor_version() -> int:
+    return DESCRIPTOR_VERSION_ONNX if ONNX_ENGINE_READY else DESCRIPTOR_VERSION_CLASSIC
+
+
+# Совместимость: статическая константа для старых импортов (обновляется после probe).
+DESCRIPTOR_VERSION = DESCRIPTOR_VERSION_CLASSIC
+
+
+def refresh_descriptor_version() -> int:
+    """Пересчитывает DESCRIPTOR_VERSION по факту доступности ONNX-движка."""
+    global DESCRIPTOR_VERSION
+    _try_init_onnx_engine()
+    DESCRIPTOR_VERSION = _active_descriptor_version()
+    return DESCRIPTOR_VERSION
+
+
+# При импорте один раз пробуем поднять ONNX (быстро падает без пакетов).
+refresh_descriptor_version()
 
 
 def _l2_norm(vec: Any) -> Any:
@@ -22,8 +105,43 @@ def _l2_norm(vec: Any) -> Any:
     return (vec / norm).astype(np.float32)
 
 
+def compute_face_descriptor_onnx(bgr_crop: Any) -> Optional[List[float]]:
+    """512d эмбеддинг ArcFace через insightface (ALIGN_MODULE.get_aligned_face + recognition)."""
+    model = _try_init_onnx_engine()
+    if model is None or not _det.CV2_OK or bgr_crop is None or getattr(bgr_crop, "size", 0) == 0:
+        return None
+    try:
+        rec = getattr(model, "models", {}).get("recognition") if hasattr(model, "models") else None
+        emb = None
+        if rec is not None:
+            try:
+                from insightface.utils import face_align  # type: ignore
+
+                dets = model.det_model.detect(bgr_crop) if getattr(model, "det_model", None) is not None else None
+                if dets is not None and len(dets) > 0:
+                    det = max(dets, key=lambda d: (d[2] - d[0]) * (d[3] - d[1]))
+                    aligned = face_align.norm_crop(bgr_crop, landmark=det.landmark.astype("float32"), image_size=112)
+                    emb = rec.get_feat(aligned)
+            except Exception:
+                emb = None
+        if emb is None:
+            faces = model.get(bgr_crop)
+            if not faces:
+                return None
+            best = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+            emb = best.normed_embedding
+        vec = [round(float(x), 6) for x in list(emb)]
+        return vec if vec else None
+    except Exception:
+        return None
+
+
 def compute_face_descriptor(bgr_crop: Any) -> Optional[List[float]]:
-    """200-мерный дескриптор лица (64d яркость + 96d HOG + 16d контраст + 24d Lab)."""
+    """Эмбеддинг лица: ONNX ArcFace (512d) если доступен, иначе лёгкий 200d (CLAHE+HOG+Lab)."""
+    if ONNX_ENGINE_READY:
+        onnx_vec = compute_face_descriptor_onnx(bgr_crop)
+        if onnx_vec is not None:
+            return onnx_vec
     if not _det.CV2_OK or not _det.NP_OK or bgr_crop is None or bgr_crop.size == 0:
         return None
     cv2 = _det.cv2
@@ -85,13 +203,23 @@ def compute_face_descriptor(bgr_crop: Any) -> Optional[List[float]]:
 
 
 def compute_enrollment_descriptors(bgr_crop: Any) -> List[List[float]]:
-    """Строит 4 эталонных вектора (оригинал, зеркало, зум, сдвиг) для стабильного узнавания."""
+    """Строит эталонные векторы (оригинал, зеркало, +зум/сдвиг для классики) для узнавания.
+
+    Для ONNX ArcFace хватает 2 ракурсов (модель сама делает alignment 112x112),
+    классический 200d-движок использует 4 геометрических варианта.
+    """
     if not _det.CV2_OK or not _det.NP_OK or bgr_crop is None or bgr_crop.size == 0:
         return []
     cv2 = _det.cv2
     out: List[List[float]] = []
     h, w = bgr_crop.shape[:2]
     variants = [bgr_crop, cv2.flip(bgr_crop, 1)]
+    if ONNX_ENGINE_READY:
+        for v in variants:
+            d = compute_face_descriptor(v)
+            if d is not None:
+                out.append(d)
+        return out
     if h >= 40 and w >= 40:
         dx = max(2, int(w * 0.06))
         dy = max(2, int(h * 0.06))
