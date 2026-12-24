@@ -37,8 +37,23 @@ import numpy as np
 
 try:
     from deepface import DeepFace  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - допускается запуск unit-тестов без TensorFlow
+except ImportError:  # pragma: no cover - DeepFace более НЕ требуется (v6.0: ONNX ArcFace)
     DeepFace = None
+
+# v6.0: основной ML-стек — insightface + onnxruntime (ONNX ArcFace).
+# DeepFace/TensorFlow оставлены только как legacy-fallback для старых тестов.
+try:
+    from modules.recognition.matcher import compute_face_descriptor_onnx as _onnx_embed  # type: ignore
+except Exception:  # pragma: no cover
+    try:
+        import sys as _sys
+        from pathlib import Path as _Path
+        _repo = _Path(__file__).resolve().parent.parent
+        if str(_repo) not in _sys.path:
+            _sys.path.insert(0, str(_repo))
+        from modules.recognition.matcher import compute_face_descriptor_onnx as _onnx_embed  # type: ignore
+    except Exception:
+        _onnx_embed = None
 
 from .config import (
     DB_SCHEMA_VERSION,
@@ -606,8 +621,25 @@ def encode_face(
                     return cached.copy()
                 _CACHE_MISSES += 1
 
+        # v6.0: сначала пробуем ONNX ArcFace (insightface + onnxruntime, ~800 МБ RAM).
+        if _onnx_embed is not None:
+            vec_onnx = _onnx_embed(crop)
+            if vec_onnx:
+                vec = np.asarray(vec_onnx, dtype=np.float32)
+                norm = float(np.linalg.norm(vec))
+                if norm > 0.0:
+                    vec = vec / norm
+                if use_cache:
+                    with _MODULE_LOCK:
+                        _EMBEDDING_CACHE[cache_key] = vec.copy()
+                        _EMBEDDING_CACHE.move_to_end(cache_key)
+                        while len(_EMBEDDING_CACHE) > EMBEDDING_CACHE_MAXSIZE:
+                            _EMBEDDING_CACHE.popitem(last=False)
+                logger.debug("encode_face[%s]: engine=onnx-arcface dim=%d", camera_id, vec.shape[0])
+                return vec
+
         if DeepFace is None:
-            raise RuntimeError("Библиотека DeepFace не установлена")
+            raise RuntimeError("Не установлен ни один ML-движок (insightface+onnxruntime или deepface)")
 
         with _MODULE_LOCK:
             reps = DeepFace.represent(
