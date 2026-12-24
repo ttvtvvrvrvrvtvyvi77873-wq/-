@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Консоль администратора — FaceAccess</title>
+    <meta name="theme-color" content="#2563eb">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+    <link href="css/dark-theme.css" rel="stylesheet">
+    <link href="css/animations.css" rel="stylesheet">
+</head>
+<body data-page="settings">
+    <div class="app-wrapper">
+        <aside class="sidebar" id="sidebar"></aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+        <main class="main-area">
+            <header class="topbar" id="topbar"></header>
+
+            <div class="page-content">
+                <div class="card border-primary shadow-sm mx-auto" style="max-width: 780px;">
+                    <div class="card-body p-4 p-md-5">
+                        <div class="d-flex align-items-center gap-3 mb-4">
+                            <div class="stat-icon bg-primary bg-opacity-10 text-primary" style="width:56px;height:56px;font-size:1.6rem;">
+                                <i class="bi bi-shield-lock-fill"></i>
+                            </div>
+                            <div>
+                                <h2 class="h4 mb-1 fw-bold">Защита Control Plane / Data Plane</h2>
+                                <div class="text-muted small">Принцип наименьших привилегий и соответствие 152-ФЗ</div>
+                            </div>
+                        </div>
+
+                        <p class="mb-3">
+                            В целях информационной безопасности на веб-портале (<strong>Data Plane</strong>)
+                            физически отсутствуют настройки камер, управление аккаунтами, ключи шифрования AES-256,
+                            пароли баз данных и восстановление бэкапов.
+                        </p>
+
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-6">
+                                <div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                                    <div class="text-muted small mb-1"><i class="bi bi-database-fill me-1 text-primary"></i>Активная база данных</div>
+                                    <div class="fw-semibold" id="settingsDbName">Загрузка...</div>
+                                    <div class="small text-muted mt-1" id="settingsDbDetail">Управление базой данных — в FaceAccess.exe</div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                                    <div class="text-muted small mb-1"><i class="bi bi-globe2 me-1 text-primary"></i>Режим доступа к сайту</div>
+                                    <div class="fw-semibold" id="settingsWebMode">Загрузка...</div>
+                                    <div class="small text-muted mt-1" id="settingsWebDetail">Локально (127.0.0.1) или Для всех в сети (0.0.0.0)</div>
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <div class="p-3 rounded-3 border bg-body-tertiary">
+                                    <div class="text-muted small mb-1"><i class="bi bi-clock-history me-1 text-primary"></i>Автоудаление старых данных из БД</div>
+                                    <div class="fw-semibold" id="settingsRetentionValue">Загрузка...</div>
+                                    <div class="small text-muted mt-1" id="settingsRetentionDetail">Настраивается в файле <code>faceaccess_settings.json</code> (по умолчанию 7 дней)</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="alert alert-light border mb-4">
+                            <div class="fw-semibold mb-2"><i class="bi bi-pc-display me-2 text-primary"></i>Все административные операции выполняются локально в <code>FaceAccess.exe</code>:</div>
+                            <ul class="mb-0 small">
+                                <li>Выбор режима сайта («Только локально» или «Для всех в сети» — автономный доступ для сотрудников)</li>
+                                <li>Подтверждение заявок сотрудников и назначение ролей (Начальник / Охранник / Сотрудник / Персонал)</li>
+                                <li>Выбор базы данных (Локальная SQLite / PostgreSQL / облачная БД)</li>
+                                <li>Добавление, удаление камер, очистка журнала проходов по категориям и аудит-лог</li>
+                                <li>Управление ключами AES-256 / HMAC, мониторинг CPU/RAM и бэкапы БД</li>
+                            </ul>
+                        </div>
+
+                        <div class="d-flex flex-wrap gap-2">
+                            <a href="profile.html" class="btn btn-primary">
+                                <i class="bi bi-key me-1"></i>Сменить свой пароль
+                            </a>
+                            <a href="index.html" class="btn btn-outline-secondary">
+                                <i class="bi bi-arrow-left me-1"></i>На главную
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/utils.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/theme.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/live-app.js"></script>
+</body>
+</html>

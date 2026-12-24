@@ -1,0 +1,30 @@
+[data-bs-theme="dark"] {
+  --bg-body: #0b1120;
+  --bg-surface: #111827;
+  --bg-sidebar: #070c18;
+  --text-sidebar: #cbd5e1;
+  --border-subtle: #1f2937;
+}
+
+[data-bs-theme="dark"] body {
+  background-color: var(--bg-body);
+  color: #f1f5f9;
+}
+
+[data-bs-theme="dark"] .card,
+[data-bs-theme="dark"] .topbar {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: #f1f5f9;
+}
+
+[data-bs-theme="dark"] .table-light {
+  --bs-table-bg: #1e293b;
+  --bs-table-color: #e2e8f0;
+}
+
+[data-bs-theme="dark"] .list-group-item {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: #e2e8f0;
+}

@@ -1,0 +1,12 @@
+{
+  "_comment": "Настройки автоудаления старых данных FaceAccess. Отредактируйте retention_days (например, 7, 14 или 31) и сохраните файл — новые правила применяются автоматически без перезапуска.",
+  "auto_cleanup_enabled": true,
+  "retention_days": 7,
+  "cleanup_interval_minutes": 60,
+  "delete_attendance_older_than_days": true,
+  "delete_notifications_older_than_days": true,
+  "delete_reports_older_than_days": false,
+  "delete_admin_audit_older_than_days": false,
+  "delete_desktop_journal_and_photos": true,
+  "delete_old_backups_days": 0
+}

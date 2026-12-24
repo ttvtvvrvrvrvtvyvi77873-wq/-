@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Уведомления — FaceAccess</title>
+    <meta name="theme-color" content="#0d6efd">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+    <link href="css/dark-theme.css" rel="stylesheet">
+    <link href="css/animations.css" rel="stylesheet">
+</head>
+<body data-page="notifications">
+    <div class="app-wrapper">
+        <aside class="sidebar" id="sidebar"></aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+        <main class="main-area">
+            <header class="topbar" id="topbar"></header>
+
+            <div class="page-content">
+                <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+                    <h1 class="h4 mb-0">Уведомления</h1>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-primary btn-sm" id="markAllRead">
+                            <i class="bi bi-check-all me-1"></i>Прочитать все
+                        </button>
+                        <button class="btn btn-outline-danger btn-sm" id="clearAll">
+                            <i class="bi bi-trash me-1"></i>Очистить
+                        </button>
+                    </div>
+                </div>
+
+                <div class="card mb-4">
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label">Тип</label>
+                                <select class="form-select" id="filterType">
+                                    <option value="all">Все</option>
+                                    <option value="warning">Опоздания</option>
+                                    <option value="danger">Неизвестные / Тревоги</option>
+                                    <option value="success">Системные</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Поиск</label>
+                                <input type="text" class="form-control" id="filterSearch" placeholder="Имя или событие...">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-bell me-2"></i>Лента уведомлений</span>
+                        <span class="badge bg-primary" id="notifCount">0 новых</span>
+                    </div>
+                    <div class="list-group list-group-flush" id="notificationsList"></div>
+                </div>
+
+                <div class="card mt-4">
+                    <div class="card-header">
+                        <i class="bi bi-magic me-2"></i>Шаблоны уведомлений
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label">Шаблон опоздания</label>
+                                <input type="text" class="form-control" id="tplLate">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Шаблон отсутствия</label>
+                                <input type="text" class="form-control" id="tplAbsent">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Шаблон системного события</label>
+                                <input type="text" class="form-control" id="tplSystem">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Шаблон неизвестного лица</label>
+                                <input type="text" class="form-control" id="tplUnknown">
+                            </div>
+                        </div>
+                        <button class="btn btn-primary mt-3" id="btnSaveTemplates">
+                            <i class="bi bi-save me-2"></i>Сохранить шаблоны
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/utils.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/theme.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/live-app.js"></script>
+</body>
+</html>

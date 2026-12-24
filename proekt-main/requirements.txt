@@ -1,0 +1,20 @@
+# Зафиксированные зависимости FaceAccess v5.0 (Python 3.10–3.12)
+# Control Plane (FaceAccess.exe + ml_worker) + Data Plane (Flask RBAC) + Облачные БД
+opencv-python==4.10.0.84
+numpy==1.26.4
+pillow==10.4.0
+flask==3.0.3
+psutil==6.0.0
+cryptography==43.0.1
+pytest==8.3.3
+
+# Облачные БД (раскомментируйте нужный драйвер):
+# ydb==3.18.10               # Yandex Cloud YDB Serverless (Always Free в РФ, 152-ФЗ)
+# psycopg[binary]==3.2.3     # PostgreSQL (Timeweb Cloud / Selectel / Yandex PG / Neon)
+
+# Опциональный тяжёлый ML-стек (DeepFace / ONNX / озвучка):
+# deepface==0.0.93
+# tensorflow==2.16.2
+# tf-keras==2.16.0
+# onnxruntime==1.19.2
+# pyttsx3==2.98

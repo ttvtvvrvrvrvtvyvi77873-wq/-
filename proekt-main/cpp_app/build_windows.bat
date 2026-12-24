@@ -1,0 +1,254 @@
+@echo off
+setlocal
+
+echo ==============================================================
+echo   FaceAccess v5.0 Builder (Control Plane + Web Data Plane)
+echo ==============================================================
+echo.
+
+set "SCRIPT_DIR=%~dp0"
+for %%I in ("%SCRIPT_DIR%..") do set "REPO_ROOT=%%~fI"
+set "OUT_EXE=%REPO_ROOT%\FaceAccess.exe"
+set "ICO_FILE=%SCRIPT_DIR%assets\faceaccess.ico"
+set "RC_FILE=%SCRIPT_DIR%assets\app_icon.rc"
+set "RES_FILE=%SCRIPT_DIR%assets\app_icon.res"
+
+echo [1/5] Locating real Python and pre-installing FaceID + Web libraries...
+set "PY_CMD="
+set "PY_ARGS="
+
+if exist "%REPO_ROOT%\.venv\Scripts\python.exe" set "PY_CMD=%REPO_ROOT%\.venv\Scripts\python.exe"
+if not defined PY_CMD if exist "%REPO_ROOT%\venv\Scripts\python.exe" set "PY_CMD=%REPO_ROOT%\venv\Scripts\python.exe"
+
+if not defined PY_CMD (
+    for /f "delims=" %%P in ('where python.exe 2^>nul') do (
+        echo %%P | findstr /i "WindowsApps" >nul
+        if errorlevel 1 (
+            if not defined PY_CMD set "PY_CMD=%%P"
+        )
+    )
+)
+
+if not defined PY_CMD (
+    for %%V in (Python313 Python312 Python311 Python310 Python39) do (
+        if not defined PY_CMD if exist "%LOCALAPPDATA%\Programs\Python\%%V\python.exe" set "PY_CMD=%LOCALAPPDATA%\Programs\Python\%%V\python.exe"
+    )
+)
+
+if not defined PY_CMD (
+    for %%V in (Python313 Python312 Python311 Python310) do (
+        if not defined PY_CMD if exist "C:\%%V\python.exe" set "PY_CMD=C:\%%V\python.exe"
+    )
+)
+
+if not defined PY_CMD (
+    where py.exe >nul 2>&1
+    if not errorlevel 1 (
+        set "PY_CMD=py.exe"
+        set "PY_ARGS=-3"
+    )
+)
+
+if not defined PY_CMD (
+    echo     [!] Python 3 was not found on this PC.
+    echo     [!] Download Python 3.10+ from https://www.python.org/downloads/
+    echo         and check "Add python.exe to PATH", then run build_windows.bat again.
+    goto :SKIP_PY_SETUP
+)
+
+echo     Found Python: %PY_CMD% %PY_ARGS%
+"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask" >nul 2>&1
+if not errorlevel 1 (
+    echo     [OK] OpenCV, NumPy, Pillow and Flask are already installed!
+    goto :CHECK_YDB
+)
+
+echo     Installing precompiled wheels (opencv-python, numpy, pillow, flask, psutil)...
+echo     (This runs once during build so FaceAccess.exe and Web Portal start ready to use.)
+"%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --only-binary=:all: --disable-pip-version-check opencv-python numpy pillow flask psutil
+if errorlevel 1 (
+    echo     [info] Retrying without strict binary-only flag...
+    "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check opencv-python numpy pillow flask psutil
+)
+
+"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask" >nul 2>&1
+if not errorlevel 1 (
+    echo     [OK] All FaceAccess Python libraries installed successfully!
+) else (
+    echo     [warn] Could not verify install. Check internet connection or run pip manually.
+)
+
+:CHECK_YDB
+"%PY_CMD%" %PY_ARGS% -c "import ydb, ydb.iam, jwt, cryptography" >nul 2>&1
+if not errorlevel 1 (
+    echo     [OK] Yandex Cloud YDB SDK is ready!
+    goto :GEN_ICON
+)
+echo     Installing Yandex Cloud YDB SDK: ydb[yc], pyjwt, cryptography...
+"%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check "ydb[yc]" pyjwt cryptography
+if errorlevel 1 (
+    echo     [info] Retrying base ydb + pyjwt + cryptography install...
+    "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check ydb pyjwt cryptography
+)
+"%PY_CMD%" %PY_ARGS% -c "import ydb, ydb.iam, jwt, cryptography" >nul 2>&1
+if not errorlevel 1 goto :YDB_OK
+echo     [warn] Yandex YDB SDK optional install skipped. Later run: pip install "ydb[yc]" pyjwt cryptography
+goto :GEN_ICON
+
+:YDB_OK
+echo     [OK] Yandex Cloud YDB SDK installed successfully!
+
+:GEN_ICON
+echo.
+echo [2/5] Generating FaceID icon (faceaccess.ico)...
+"%PY_CMD%" %PY_ARGS% "%SCRIPT_DIR%scripts\generate_icon.py" "%ICO_FILE%"
+goto :FIND_COMPILER
+
+:SKIP_PY_SETUP
+echo.
+echo [2/5] Skipping icon generation (Python not installed yet).
+
+:FIND_COMPILER
+echo.
+echo [3/5] Searching for C++17 compiler (MinGW g++, CMake, or Visual Studio)...
+
+set "GPP_BIN="
+set "WINDRES_BIN="
+where g++ >nul 2>&1
+if not errorlevel 1 set "GPP_BIN=g++"
+if not defined GPP_BIN if exist "C:\msys64\ucrt64\bin\g++.exe" set "GPP_BIN=C:\msys64\ucrt64\bin\g++.exe"
+if not defined GPP_BIN if exist "C:\msys64\mingw64\bin\g++.exe" set "GPP_BIN=C:\msys64\mingw64\bin\g++.exe"
+if not defined GPP_BIN if exist "C:\mingw64\bin\g++.exe" set "GPP_BIN=C:\mingw64\bin\g++.exe"
+if not defined GPP_BIN if exist "C:\MinGW\bin\g++.exe" set "GPP_BIN=C:\MinGW\bin\g++.exe"
+if not defined GPP_BIN if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\g++.exe" set "GPP_BIN=%LOCALAPPDATA%\Microsoft\WinGet\Links\g++.exe"
+
+if defined GPP_BIN goto :BUILD_MINGW
+
+set "CMAKE_BIN="
+where cmake >nul 2>&1
+if not errorlevel 1 set "CMAKE_BIN=cmake"
+if not defined CMAKE_BIN if exist "C:\Program Files\CMake\bin\cmake.exe" set "CMAKE_BIN=C:\Program Files\CMake\bin\cmake.exe"
+if not defined CMAKE_BIN if exist "C:\Program Files (x86)\CMake\bin\cmake.exe" set "CMAKE_BIN=C:\Program Files (x86)\CMake\bin\cmake.exe"
+
+if defined CMAKE_BIN goto :BUILD_CMAKE
+
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" goto :BUILD_MSVC
+
+echo.
+echo [!] No C++17 compiler found on this PC (g++, CMake, or Visual Studio).
+echo.
+echo     Fastest 1-command install in PowerShell / CMD:
+echo       winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT
+echo.
+echo     After installing, close and re-open Explorer/CMD and run build_windows.bat again.
+echo.
+pause
+exit /b 1
+
+:BUILD_MINGW
+echo     Found MinGW g++: %GPP_BIN%
+for %%D in ("%GPP_BIN%") do set "GPP_DIR=%%~dpD"
+if exist "%GPP_DIR%windres.exe" (
+    set "WINDRES_BIN=%GPP_DIR%windres.exe"
+) else (
+    where windres >nul 2>&1
+    if not errorlevel 1 set "WINDRES_BIN=windres"
+)
+
+set "RES_ARG="
+if not defined WINDRES_BIN goto :MINGW_COMPILE
+if not exist "%ICO_FILE%" goto :MINGW_COMPILE
+
+echo     Embedding icon resource...
+pushd "%SCRIPT_DIR%assets"
+"%WINDRES_BIN%" "app_icon.rc" -O coff -o "app_icon.res"
+set "WERR=%errorlevel%"
+popd
+if "%WERR%"=="0" set "RES_ARG=%RES_FILE%"
+
+:MINGW_COMPILE
+echo     Compiling FaceAccess.exe (C++17 + GDI+ smooth UI)...
+if defined RES_ARG (
+    "%GPP_BIN%" -std=c++17 -O2 -finput-charset=UTF-8 -DUNICODE -D_UNICODE -mwindows -municode -static-libgcc -static-libstdc++ -I"%SCRIPT_DIR%src" "%SCRIPT_DIR%src\main.cpp" "%SCRIPT_DIR%src\python_bridge.cpp" "%RES_ARG%" -lgdiplus -lcomdlg32 -lole32 -ldwmapi -lshell32 -lgdi32 -luser32 -o "%OUT_EXE%"
+) else (
+    "%GPP_BIN%" -std=c++17 -O2 -finput-charset=UTF-8 -DUNICODE -D_UNICODE -mwindows -municode -static-libgcc -static-libstdc++ -I"%SCRIPT_DIR%src" "%SCRIPT_DIR%src\main.cpp" "%SCRIPT_DIR%src\python_bridge.cpp" -lgdiplus -lcomdlg32 -lole32 -ldwmapi -lshell32 -lgdi32 -luser32 -o "%OUT_EXE%"
+)
+if errorlevel 1 (
+    echo [ERROR] g++ compilation failed. See messages above.
+    pause
+    exit /b 1
+)
+goto :MAKE_SHORTCUT
+
+:BUILD_CMAKE
+echo     Found CMake: %CMAKE_BIN%
+"%CMAKE_BIN%" -S "%SCRIPT_DIR%." -B "%SCRIPT_DIR%build"
+if errorlevel 1 (
+    echo [ERROR] CMake configure failed. Make sure Visual Studio C++ or MinGW is installed.
+    pause
+    exit /b 1
+)
+"%CMAKE_BIN%" --build "%SCRIPT_DIR%build" --config Release
+if errorlevel 1 (
+    echo [ERROR] CMake build failed.
+    pause
+    exit /b 1
+)
+if exist "%SCRIPT_DIR%build\Release\FaceAccess.exe" copy /Y "%SCRIPT_DIR%build\Release\FaceAccess.exe" "%OUT_EXE%" >nul
+if exist "%SCRIPT_DIR%build\FaceAccess.exe" copy /Y "%SCRIPT_DIR%build\FaceAccess.exe" "%OUT_EXE%" >nul
+if not exist "%OUT_EXE%" (
+    echo [ERROR] FaceAccess.exe was not produced by CMake.
+    pause
+    exit /b 1
+)
+goto :MAKE_SHORTCUT
+
+:BUILD_MSVC
+set "VS_PATH="
+for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
+if not defined VS_PATH (
+    echo [!] Visual Studio found, but C++ desktop workload is missing.
+    echo     Install MinGW via: winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT
+    pause
+    exit /b 1
+)
+echo     Found Visual Studio C++: %VS_PATH%
+call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" >nul
+if errorlevel 1 (
+    echo [ERROR] Failed to initialize vcvars64.bat.
+    pause
+    exit /b 1
+)
+set "RES_MSVC="
+if exist "%ICO_FILE%" (
+    pushd "%SCRIPT_DIR%assets"
+    rc /nologo /fo "app_icon.res" "app_icon.rc"
+    if not errorlevel 1 set "RES_MSVC=%RES_FILE%"
+    popd
+)
+if defined RES_MSVC (
+    cl /nologo /std:c++17 /O2 /EHsc /utf-8 /DUNICODE /D_UNICODE /I"%SCRIPT_DIR%src" "%SCRIPT_DIR%src\main.cpp" "%SCRIPT_DIR%src\python_bridge.cpp" "%RES_MSVC%" /Fe:"%OUT_EXE%" /link /SUBSYSTEM:WINDOWS gdiplus.lib comdlg32.lib ole32.lib dwmapi.lib shell32.lib gdi32.lib user32.lib
+) else (
+    cl /nologo /std:c++17 /O2 /EHsc /utf-8 /DUNICODE /D_UNICODE /I"%SCRIPT_DIR%src" "%SCRIPT_DIR%src\main.cpp" "%SCRIPT_DIR%src\python_bridge.cpp" /Fe:"%OUT_EXE%" /link /SUBSYSTEM:WINDOWS gdiplus.lib comdlg32.lib ole32.lib dwmapi.lib shell32.lib gdi32.lib user32.lib
+)
+if errorlevel 1 (
+    echo [ERROR] MSVC cl.exe compilation failed.
+    pause
+    exit /b 1
+)
+goto :MAKE_SHORTCUT
+
+:MAKE_SHORTCUT
+echo.
+echo [4/5] Build succeeded: %OUT_EXE%
+echo [5/5] Creating Desktop shortcut "FaceAccess FaceID"...
+cscript //nologo "%SCRIPT_DIR%scripts\create_shortcut.vbs" "%OUT_EXE%" "%REPO_ROOT%"
+
+echo.
+echo ==============================================================
+echo   DONE! OpenCV + FaceAccess.exe are ready.
+echo   Double-click "FaceAccess FaceID" on your Desktop!
+echo ==============================================================
+pause
+exit /b 0
