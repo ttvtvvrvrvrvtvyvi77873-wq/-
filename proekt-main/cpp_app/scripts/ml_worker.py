@@ -603,6 +603,7 @@ class CameraEngine:
         self.last_face_box: Optional[Tuple[int, int, int, int]] = None
         self.frame_lock = threading.Lock()
         self.ping_pong = 0
+        self.publish_desktop_frames = True
         self._last_web_pub = 0.0
         LIVE_BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -754,6 +755,15 @@ class CameraEngine:
         for (x, y, w, h) in process_boxes:
             crop = frame[y : y + h, x : x + w]
             portrait = make_portrait_crop(frame, (x, y, w, h))
+            live = _rec_det.liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=0, require_blink=False)
+            if live.get("spoof_by_size") or not live.get("alive", True):
+                color = (40, 40, 255)
+                label = "Спуфинг"
+                matched_action = "Спуфинг"
+                box_thick = max(2, int(round(drawn.shape[1] / 420.0)))
+                cv2_mod.rectangle(drawn, (int(x), int(y)), (int(x + w), int(y + h)), color, box_thick)
+                drawn = self._draw_label(drawn, label, int(x), int(y), color)
+                continue
             desc = compute_face_descriptor(crop)
             desc_flip = compute_face_descriptor(cv2_mod.flip(crop, 1)) if _rec_det.CV2_OK else None
 
@@ -873,19 +883,34 @@ class CameraEngine:
                 last_emit = now_ts
 
                 drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
-                self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
-                self.ping_pong ^= 1
-                bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
-                if write_bgr_to_bmp(drawn, bmp_path):
+                if self.publish_desktop_frames:
+                    self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
+                    self.ping_pong ^= 1
+                    bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
+                    if write_bgr_to_bmp(drawn, bmp_path):
+                        emit(
+                            {
+                                "event": "frame",
+                                "path": str(bmp_path),
+                                "faces": faces_n,
+                                "matched_name": matched_name,
+                                "matched_action": matched_action,
+                                "confidence_pct": conf,
+                                "latency_ms": latency_ms,
+                                "camera_index": self.camera_index,
+                            }
+                        )
+                else:
                     emit(
                         {
                             "event": "frame",
-                            "path": str(bmp_path),
                             "faces": faces_n,
                             "matched_name": matched_name,
                             "matched_action": matched_action,
                             "confidence_pct": conf,
                             "latency_ms": latency_ms,
+                            "camera_index": self.camera_index,
+                            "camera_label": self.camera_label,
                         }
                     )
             except Exception as exc:
@@ -1180,6 +1205,7 @@ def main() -> None:
     detector = FaceDetectorHelper()
     store = DesktopStore(detector, shared_db)
     camera = CameraEngine(store, detector)
+    _extra_cameras: Dict[int, CameraEngine] = {}
 
     def send_status() -> None:
         web_st = web_ctrl.status()
@@ -1675,11 +1701,40 @@ def main() -> None:
             cams = cam_registry.list_cameras()
             matched_cam = next((c for c in cams if str(c.get("source")) == str(cam_idx)), None)
             lbl = f"{matched_cam['name']} · {matched_cam['zone']}" if matched_cam else f"Камера #{cam_idx}"
+            camera.publish_desktop_frames = True
             camera.start(camera_index=cam_idx, threshold_pct=thr, label=lbl)
+            send_status()
+
+        elif cmd == "scan_cameras":
+            from modules.cameras.manager import probe_local_cameras
+
+            thr = int(req.get("threshold_pct", camera.threshold_pct or 68))
+            max_index = int(req.get("max_index", 6))
+            found = probe_local_cameras(max_index)
+            if not found:
+                emit({"event": "toast", "kind": "warning", "message": "Локальные камеры не найдены (0..%s)." % max_index})
+                emit({"event": "cameras_scan", "indices": []})
+            else:
+                primary = found[0]
+                camera.publish_desktop_frames = True
+                camera.start(camera_index=primary, threshold_pct=thr, label=f"Камера #{primary}")
+                for extra in list(_extra_cameras.values()):
+                    extra.stop()
+                _extra_cameras.clear()
+                for idx in found[1:]:
+                    eng = CameraEngine(store, detector)
+                    eng.publish_desktop_frames = False
+                    eng.start(camera_index=idx, threshold_pct=thr, label=f"Камера #{idx}")
+                    _extra_cameras[idx] = eng
+                emit({"event": "cameras_scan", "indices": found, "primary": primary})
+                emit({"event": "toast", "kind": "success", "message": f"Камеры в отдельных потоках: {found}"})
             send_status()
 
         elif cmd == "stop_camera":
             camera.stop()
+            for extra in list(_extra_cameras.values()):
+                extra.stop()
+            _extra_cameras.clear()
             send_status()
 
         elif cmd == "snap_recognize":

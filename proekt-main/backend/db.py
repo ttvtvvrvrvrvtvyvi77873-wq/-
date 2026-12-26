@@ -41,6 +41,7 @@ if str(_ROOT) not in sys.path:
 
 from modules.access_control import (
     AccountStatus,
+    ROLE_DEFINITIONS,
     default_landing_page,
     get_allowed_pages,
     get_role_label,
@@ -274,6 +275,28 @@ class Database:
                     days_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS permissions (
+                    code TEXT PRIMARY KEY,
+                    label TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS roles (
+                    name TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    landing TEXT NOT NULL DEFAULT 'index.html',
+                    pages_json TEXT NOT NULL DEFAULT '[]',
+                    self_scoped INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS role_permissions (
+                    role_name TEXT NOT NULL,
+                    permission_code TEXT NOT NULL,
+                    PRIMARY KEY (role_name, permission_code),
+                    FOREIGN KEY (role_name) REFERENCES roles(name) ON DELETE CASCADE,
+                    FOREIGN KEY (permission_code) REFERENCES permissions(code) ON DELETE CASCADE
+                );
                 """
             )
 
@@ -353,6 +376,33 @@ class Database:
                     ),
                 )
                 logger.info("Создан начальный руководитель из .env: %s", env_email.lower())
+            self._seed_rbac_tables(conn, now)
+
+    def _seed_rbac_tables(self, conn: sqlite3.Connection, now: str) -> None:
+        catalog = sorted({perm for spec in ROLE_DEFINITIONS.values() for perm in spec["permissions"]})
+        catalog.append("roles:manage")
+        for code in sorted(set(catalog)):
+            conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
+        for name, spec in ROLE_DEFINITIONS.items():
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO roles (name, label, description, landing, pages_json, self_scoped)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    str(spec["label"]),
+                    str(spec["description"]),
+                    str(spec["landing"]),
+                    json.dumps(list(spec["pages"]), ensure_ascii=False),
+                    1 if spec["self_scoped"] else 0,
+                ),
+            )
+            for perm in spec["permissions"]:
+                conn.execute(
+                    "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
+                    (name, perm),
+                )
 
     # ------------------------------------------------------------------
     # 1. Пользователи, заявки на доступ и RBAC
@@ -565,11 +615,12 @@ class Database:
             cur = conn.execute("DELETE FROM users WHERE id = ?", (int(user_id),))
             return cur.rowcount > 0
 
-    @staticmethod
-    def _user_public(row: sqlite3.Row) -> Dict[str, Any]:
+    def _user_public(self, row: sqlite3.Row) -> Dict[str, Any]:
         role = normalize_role(row["role"])
         full_name = f"{row['first_name']} {row['last_name']}".strip()
         linked = (row["linked_person_name"] or "").strip() or full_name
+        dynamic = self.permissions_for_role(role)
+        pages = self.pages_for_role(role)
         return {
             "id": row["id"],
             "first_name": row["first_name"],
@@ -578,13 +629,13 @@ class Database:
             "email": row["email"],
             "phone": row["phone"],
             "role": role,
-            "role_label": get_role_label(role),
+            "role_label": self.role_label(role) or get_role_label(role),
             "account_status": row["account_status"],
             "requested_role": row["requested_role"],
             "linked_person_name": linked,
-            "allowed_pages": get_allowed_pages(role),
-            "permissions": get_role_permissions(role),
-            "landing_page": default_landing_page(role),
+            "allowed_pages": pages or get_allowed_pages(role),
+            "permissions": dynamic or get_role_permissions(role),
+            "landing_page": self.landing_for_role(role) or default_landing_page(role),
             "created_at": row["created_at"],
         }
 
@@ -642,6 +693,118 @@ class Database:
     def delete_camera(self, camera_id: int) -> bool:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM cameras WHERE id = ?", (int(camera_id),))
+            return cur.rowcount > 0
+
+    def list_permissions(self) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT code, label FROM permissions ORDER BY code").fetchall()
+            return [{"code": r["code"], "label": r["label"]} for r in rows]
+
+    def list_roles(self) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            roles = conn.execute("SELECT * FROM roles ORDER BY name").fetchall()
+            out = []
+            for role in roles:
+                perms = [
+                    r["permission_code"]
+                    for r in conn.execute(
+                        "SELECT permission_code FROM role_permissions WHERE role_name = ? ORDER BY permission_code",
+                        (role["name"],),
+                    ).fetchall()
+                ]
+                out.append(
+                    {
+                        "name": role["name"],
+                        "label": role["label"],
+                        "description": role["description"],
+                        "landing": role["landing"],
+                        "pages": json.loads(role["pages_json"] or "[]"),
+                        "self_scoped": bool(role["self_scoped"]),
+                        "permissions": perms,
+                    }
+                )
+            return out
+
+    def permissions_for_role(self, role_name: str) -> List[str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT permission_code FROM role_permissions WHERE role_name = ? ORDER BY permission_code",
+                (str(role_name),),
+            ).fetchall()
+            return [r["permission_code"] for r in rows]
+
+    def pages_for_role(self, role_name: str) -> List[str]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT pages_json FROM roles WHERE name = ?", (str(role_name),)).fetchone()
+            if not row:
+                return []
+            try:
+                return list(json.loads(row["pages_json"] or "[]"))
+            except Exception:
+                return []
+
+    def role_label(self, role_name: str) -> str:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT label FROM roles WHERE name = ?", (str(role_name),)).fetchone()
+            return str(row["label"]) if row else ""
+
+    def landing_for_role(self, role_name: str) -> str:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT landing FROM roles WHERE name = ?", (str(role_name),)).fetchone()
+            return str(row["landing"]) if row else ""
+
+    def upsert_role(
+        self,
+        name: str,
+        label: str,
+        description: str = "",
+        landing: str = "index.html",
+        pages: Optional[Sequence[str]] = None,
+        permissions: Optional[Sequence[str]] = None,
+        self_scoped: bool = False,
+    ) -> Dict[str, Any]:
+        clean = str(name or "").strip().lower()
+        if not clean:
+            raise ValueError("Имя роли пустое")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO roles (name, label, description, landing, pages_json, self_scoped)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    label=excluded.label,
+                    description=excluded.description,
+                    landing=excluded.landing,
+                    pages_json=excluded.pages_json,
+                    self_scoped=excluded.self_scoped
+                """,
+                (
+                    clean,
+                    label.strip() or clean,
+                    description.strip(),
+                    landing.strip() or "index.html",
+                    json.dumps(list(pages or []), ensure_ascii=False),
+                    1 if self_scoped else 0,
+                ),
+            )
+            if permissions is not None:
+                for code in permissions:
+                    conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
+                conn.execute("DELETE FROM role_permissions WHERE role_name = ?", (clean,))
+                for code in permissions:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
+                        (clean, code),
+                    )
+        found = next(r for r in self.list_roles() if r["name"] == clean)
+        return found
+
+    def delete_role(self, name: str) -> bool:
+        clean = str(name or "").strip().lower()
+        if clean in {"admin", "manager", "security", "employee", "staff"}:
+            return False
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM roles WHERE name = ?", (clean,))
             return cur.rowcount > 0
 
     # ------------------------------------------------------------------

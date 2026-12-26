@@ -544,7 +544,7 @@ def create_app(
                         ),
                         401,
                     )
-                if permission and not can_perform_action(user["role"], permission):
+                if permission and permission not in set(user.get("permissions") or []) and not can_perform_action(user["role"], permission):
                     return (
                         jsonify(
                             {
@@ -1377,6 +1377,59 @@ def create_app(
         cam_id = str(payload.get("camera_id", "cam-1"))
         ml_service.health.heartbeat(cam_id)
         return jsonify({"ok": True, "camera_id": cam_id})
+
+    @app.get("/api/permissions")
+    @require_auth(permission="roles:manage")
+    def api_permissions_list():
+        return jsonify({"permissions": database.list_permissions()})
+
+    @app.get("/api/roles")
+    @require_auth(permission="roles:manage")
+    def api_roles_list():
+        return jsonify({"roles": database.list_roles()})
+
+    @app.post("/api/roles")
+    @require_auth(permission="roles:manage")
+    def api_roles_create():
+        payload = request.get_json(silent=True) or {}
+        try:
+            role = database.upsert_role(
+                name=str(payload.get("name", "")),
+                label=str(payload.get("label", "")),
+                description=str(payload.get("description", "")),
+                landing=str(payload.get("landing", "index.html")),
+                pages=payload.get("pages") or [],
+                permissions=payload.get("permissions") or [],
+                self_scoped=bool(payload.get("self_scoped", False)),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"role": role}), 201
+
+    @app.put("/api/roles/<string:role_name>")
+    @require_auth(permission="roles:manage")
+    def api_roles_update(role_name: str):
+        payload = request.get_json(silent=True) or {}
+        current = next((r for r in database.list_roles() if r["name"] == role_name), None)
+        if current is None:
+            return jsonify({"error": "Роль не найдена"}), 404
+        role = database.upsert_role(
+            name=role_name,
+            label=str(payload.get("label", current["label"])),
+            description=str(payload.get("description", current["description"])),
+            landing=str(payload.get("landing", current["landing"])),
+            pages=payload.get("pages", current["pages"]),
+            permissions=payload.get("permissions", current["permissions"]),
+            self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
+        )
+        return jsonify({"role": role})
+
+    @app.delete("/api/roles/<string:role_name>")
+    @require_auth(permission="roles:manage")
+    def api_roles_delete(role_name: str):
+        if not database.delete_role(role_name):
+            return jsonify({"error": "Роль не удалена (нет такой или это системная роль)"}), 400
+        return jsonify({"ok": True})
 
     @app.get("/api/reid/map")
     @require_auth(permission="camera:view")

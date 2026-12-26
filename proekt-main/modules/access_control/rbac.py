@@ -111,6 +111,7 @@ ROLE_DEFINITIONS: Dict[str, Dict[str, object]] = {
             "reports:generate",
             "notifications:read",
             "profile:self",
+            "roles:manage",
         },
         "self_scoped": False,
     },
@@ -131,28 +132,41 @@ def normalize_role(role: str) -> str:
     clean = str(role or "employee").strip().lower()
     if clean in ROLE_DEFINITIONS:
         return clean
-    return _LEGACY_ALIASES.get(clean, "employee")
+    aliased = _LEGACY_ALIASES.get(clean)
+    if aliased:
+        return aliased
+    if clean and all(ch.isalnum() or ch in "_-" for ch in clean):
+        return clean
+    return "employee"
 
 
 def get_role_label(role: str) -> str:
     norm = normalize_role(role)
-    return str(ROLE_DEFINITIONS[norm]["label"])
+    spec = ROLE_DEFINITIONS.get(norm)
+    return str(spec["label"]) if spec else norm
 
 
 def get_allowed_pages(role: str) -> List[str]:
     norm = normalize_role(role)
-    return list(ROLE_DEFINITIONS[norm]["pages"])  # type: ignore[arg-type]
+    spec = ROLE_DEFINITIONS.get(norm)
+    if not spec:
+        return ["profile"]
+    return list(spec["pages"])  # type: ignore[arg-type]
 
 
 def get_role_permissions(role: str) -> List[str]:
     norm = normalize_role(role)
-    perms: Set[str] = ROLE_DEFINITIONS[norm]["permissions"]  # type: ignore[assignment]
+    spec = ROLE_DEFINITIONS.get(norm)
+    if not spec:
+        return []
+    perms: Set[str] = spec["permissions"]  # type: ignore[assignment]
     return sorted(perms)
 
 
 def default_landing_page(role: str) -> str:
     norm = normalize_role(role)
-    return str(ROLE_DEFINITIONS[norm]["landing"])
+    spec = ROLE_DEFINITIONS.get(norm)
+    return str(spec["landing"]) if spec else "index.html"
 
 
 def can_access_page(role: str, page: str) -> bool:
@@ -160,11 +174,10 @@ def can_access_page(role: str, page: str) -> bool:
 
 
 def can_perform_action(role: str, permission: str) -> bool:
-    norm = normalize_role(role)
-    perms: Set[str] = ROLE_DEFINITIONS[norm]["permissions"]  # type: ignore[assignment]
-    return permission in perms
+    return permission in set(get_role_permissions(role))
 
 
 def is_self_scoped_role(role: str) -> bool:
     norm = normalize_role(role)
-    return bool(ROLE_DEFINITIONS[norm]["self_scoped"])
+    spec = ROLE_DEFINITIONS.get(norm)
+    return bool(spec["self_scoped"]) if spec else True

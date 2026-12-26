@@ -1,13 +1,14 @@
 :root {
-  --brand: #2563eb;
-  --brand-hover: #1d4ed8;
-  --bg-body: #f1f5f9;
-  --bg-surface: #ffffff;
-  --bg-sidebar: #0f172a;
-  --text-sidebar: #cbd5e1;
-  --border-subtle: #e2e8f0;
+  --brand: #3ec5ff;
+  --brand-hover: #7ee0ff;
+  --bg-body: #040914;
+  --bg-surface: rgba(8, 20, 42, 0.86);
+  --bg-sidebar: #050b18;
+  --text-sidebar: #b7d4ea;
+  --border-subtle: rgba(62, 197, 255, 0.28);
   --sidebar-width: 260px;
   --topbar-height: 64px;
+  --glow: 0 0 18px rgba(62, 197, 255, 0.45);
 }
 
 * {
@@ -16,8 +17,13 @@
 
 body {
   margin: 0;
-  background-color: var(--bg-body);
-  color: #0f172a;
+  background-color: #040914;
+  background-image:
+    radial-gradient(circle at 20% 0%, rgba(40, 120, 220, 0.18), transparent 42%),
+    linear-gradient(rgba(62, 197, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(62, 197, 255, 0.05) 1px, transparent 1px);
+  background-size: auto, 28px 28px, 28px 28px;
+  color: #d7ecff;
   font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   min-height: 100vh;
 }
@@ -277,3 +283,30 @@ body.login-page {
     margin-left: 0 !important;
   }
 }
+
+.card, .topbar, .modal-content, .dropdown-menu, .list-group-item {
+  background: rgba(6, 16, 36, 0.92);
+  color: #d7ecff;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--glow);
+}
+.card:hover { transform: translateY(-2px); box-shadow: 0 0 28px rgba(80, 190, 255, 0.55); }
+.btn-primary, .sidebar-brand-icon {
+  background: linear-gradient(180deg, #123a66, #0a1c36);
+  border-color: #3ec5ff;
+  color: #e8f7ff;
+  box-shadow: var(--glow);
+}
+.form-select, .form-control, select {
+  background-color: #071426;
+  color: #e7f4ff;
+  border: 1px solid rgba(62, 197, 255, 0.45);
+}
+.form-select:focus, .form-control:focus { box-shadow: var(--glow); border-color: #7ee0ff; }
+.table { color: #d7ecff; }
+a { color: #8fd9ff; }
+.sidebar-brand-icon {
+  background-image: url("../assets/cerberus-logo.jpg");
+  background-size: cover;
+}
+.sidebar-brand-icon i { opacity: 0; }

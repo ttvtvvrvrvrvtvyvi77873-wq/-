@@ -25,3 +25,33 @@ class CameraRegistry:
 
     def delete_camera(self, cam_id: int) -> bool:
         return self.db.delete_camera(int(cam_id))
+
+
+def probe_local_cameras(max_index: int = 6) -> List[int]:
+    """Открывает индексы 0..max_index и возвращает те, с которых реально читается кадр."""
+    import os
+
+    try:
+        import cv2
+    except Exception:
+        return []
+    found: List[int] = []
+    backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
+    upper = max(0, int(max_index))
+    for index in range(upper + 1):
+        cap = None
+        try:
+            cap = cv2.VideoCapture(index, backend)
+            if cap is not None and cap.isOpened():
+                ok, frame = cap.read()
+                if ok and frame is not None:
+                    found.append(index)
+        except Exception:
+            pass
+        finally:
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+    return found

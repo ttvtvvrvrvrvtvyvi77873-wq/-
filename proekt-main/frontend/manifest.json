@@ -1,6 +1,6 @@
 {
-  "name": "FaceAccess — Веб-портал (Data Plane)",
-  "short_name": "FaceAccess",
+  "name": "Cerberus — Веб-портал (Data Plane)",
+  "short_name": "Cerberus",
   "start_url": "/index.html",
   "display": "standalone",
   "background_color": "#0b1120",
