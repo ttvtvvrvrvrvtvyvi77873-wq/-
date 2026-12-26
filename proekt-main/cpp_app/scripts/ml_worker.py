@@ -641,8 +641,8 @@ class CameraEngine:
         latency_ms: int,
     ) -> None:
         now_ts = time.time()
-        # Высокий FPS (~28 FPS) и оригинальное HD-разрешение (1280x720, JPEG 92) без мыльного даунскейла!
-        if now_ts - self._last_web_pub < 0.035:
+        # Веб-кадр не чаще 10 FPS — меньше CPU на JPEG.
+        if now_ts - self._last_web_pub < 0.1:
             return
         self._last_web_pub = now_ts
         cv2_mod = _rec_det.cv2
@@ -858,32 +858,42 @@ class CameraEngine:
         emit_log(f"[Камера] {self.camera_label} запущена ({actual_w}x{actual_h}, порог {self.threshold_pct}%).")
 
         last_emit = 0.0
+        frame_interval = 0.1  # 10 FPS
         while self.running:
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                time.sleep(0.03)
-                continue
-            now_ts = time.time()
-            if now_ts - last_emit < 0.033:
-                continue
-            last_emit = now_ts
+            loop_started = time.perf_counter()
+            try:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    time.sleep(0.05)
+                    continue
+                now_ts = time.time()
+                if now_ts - last_emit < frame_interval:
+                    time.sleep(max(0.0, frame_interval - (now_ts - last_emit)))
+                    continue
+                last_emit = now_ts
 
-            drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
-            self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
-            self.ping_pong ^= 1
-            bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
-            if write_bgr_to_bmp(drawn, bmp_path):
-                emit(
-                    {
-                        "event": "frame",
-                        "path": str(bmp_path),
-                        "faces": faces_n,
-                        "matched_name": matched_name,
-                        "matched_action": matched_action,
-                        "confidence_pct": conf,
-                        "latency_ms": latency_ms,
-                    }
-                )
+                drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
+                self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
+                self.ping_pong ^= 1
+                bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
+                if write_bgr_to_bmp(drawn, bmp_path):
+                    emit(
+                        {
+                            "event": "frame",
+                            "path": str(bmp_path),
+                            "faces": faces_n,
+                            "matched_name": matched_name,
+                            "matched_action": matched_action,
+                            "confidence_pct": conf,
+                            "latency_ms": latency_ms,
+                        }
+                    )
+            except Exception as exc:
+                emit_log(f"[Камера] Ошибка цикла: {exc}")
+                time.sleep(0.1)
+            leftover = frame_interval - (time.perf_counter() - loop_started)
+            if leftover > 0:
+                time.sleep(leftover)
 
         cap.release()
         self._clear_web_state()
