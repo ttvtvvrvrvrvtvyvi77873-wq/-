@@ -22,7 +22,7 @@
 #include <unistd.h>
 #endif
 
-namespace faceaccess {
+namespace cerberus {
 
 namespace {
 
@@ -343,4 +343,4 @@ void PythonBridge::stop_worker() {
     }
 }
 
-}  // namespace faceaccess
+}  // namespace cerberus

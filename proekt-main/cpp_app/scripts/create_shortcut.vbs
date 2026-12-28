@@ -1,4 +1,4 @@
-' Creates the "FaceAccess FaceID" shortcut on the Windows Desktop
+' Creates the "Cerberus FaceID" shortcut on the Windows Desktop
 If WScript.Arguments.Count < 2 Then
     WScript.Echo "Usage: create_shortcut.vbs <exe_path> <workdir>"
     WScript.Quit 1
@@ -11,12 +11,12 @@ workDir = WScript.Arguments(1)
 Dim shell, desktopPath, shortcutPath, lnk
 Set shell = CreateObject("WScript.Shell")
 desktopPath = shell.SpecialFolders("Desktop")
-shortcutPath = desktopPath & "\FaceAccess FaceID.lnk"
+shortcutPath = desktopPath & "\Cerberus FaceID.lnk"
 
 Set lnk = shell.CreateShortcut(shortcutPath)
 lnk.TargetPath = exePath
 lnk.WorkingDirectory = workDir
-lnk.Description = "FaceAccess FaceID Desktop App (C++17 + Python ML)"
+lnk.Description = "Cerberus FaceID Desktop App (C++17 + Python ML)"
 lnk.IconLocation = exePath & ",0"
 lnk.Save
 

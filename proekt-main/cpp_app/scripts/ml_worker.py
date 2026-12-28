@@ -3,7 +3,7 @@
 Control Plane Orchestrator & ML Worker v5.0 (`cpp_app/scripts/ml_worker.py`).
 =============================================================================
 
-Запускается локально из нативного C++17 приложения `FaceAccess.exe` (Control Plane)
+Запускается локально из нативного C++17 приложения `Cerberus.exe` (Control Plane)
 и общается с ним через JSON-строки (stdin -> stdout) — никогда не торчит в интернет!
 
 Интегрирует модульную структуру `modules/`:
@@ -85,8 +85,8 @@ LIVE_BRIDGE_DIR = DATA_DIR / "live_bridge"
 LIVE_WEB_FRAME = LIVE_BRIDGE_DIR / "live_web.jpg"
 LIVE_WEB_META = LIVE_BRIDGE_DIR / "live_web_meta.json"
 WEB_INBOX_DIR = DATA_DIR / "web_inbox"
-STORE_FILE = DATA_DIR / "faceaccess_desktop.json"
-FRAME_DIR = Path(tempfile.gettempdir()) / "faceaccess_live"
+STORE_FILE = DATA_DIR / "cerberus_desktop.json"
+FRAME_DIR = Path(tempfile.gettempdir()) / "cerberus_live"
 
 CV2_OK = _rec_det.CV2_OK
 NP_OK = _rec_det.NP_OK
@@ -760,6 +760,19 @@ class CameraEngine:
                 color = (40, 40, 255)
                 label = "Спуфинг"
                 matched_action = "Спуфинг"
+                matched_name = "Спуфинг"
+                if force_log or self.presence.should_record("__spoof__", is_unknown=True, force=False):
+                    lat = max(1, int((time.perf_counter() - t0) * 1000))
+                    entry = self.store.add_journal_entry(
+                        name="Спуфинг",
+                        group="Безопасность",
+                        status="Спуфинг",
+                        confidence_pct=0,
+                        latency_ms=lat,
+                        camera_id=self.camera_label,
+                        snapshot_bgr=portrait,
+                    )
+                    emit({"event": "journal_added", "entry": entry, "today_visits": self.store.today_visits_count(), "inside_count": self.store.inside_count()})
                 box_thick = max(2, int(round(drawn.shape[1] / 420.0)))
                 cv2_mod.rectangle(drawn, (int(x), int(y)), (int(x + w), int(y + h)), color, box_thick)
                 drawn = self._draw_label(drawn, label, int(x), int(y), color)
@@ -1137,7 +1150,7 @@ def ingest_web_inbox_once(
 ) -> List[Dict[str, Any]]:
     """
     Принимает фото-снимки и события распознавания, созданные на веб-портале (Data Plane),
-    проверяет что путь фото строго внутри desktop_data/ и добавляет их в журнал FaceAccess.exe.
+    проверяет что путь фото строго внутри desktop_data/ и добавляет их в журнал Cerberus.exe.
     """
     added: List[Dict[str, Any]] = []
     if not inbox_dir.exists():
@@ -1263,7 +1276,7 @@ def main() -> None:
     )
     ingest_web_inbox_once(store)
 
-    # Автоудаление устаревших данных по настройкам из `faceaccess_settings.json` (по умолчанию 7 дней)
+    # Автоудаление устаревших данных по настройкам из `cerberus_settings.json` (по умолчанию 7 дней)
     retention_file = ensure_retention_settings_file(resolve_settings_path(REPO_ROOT))
     ret_cfg = load_retention_settings(retention_file)
     if ret_cfg.auto_cleanup_enabled:
@@ -1298,7 +1311,7 @@ def main() -> None:
     emit({"event": "journal_list", "items": store.public_journal()})
     send_control_plane_lists()
 
-    # Фоновый приём фото-снимков с веб-портала прямо в журнал FaceAccess.exe в реальном времени
+    # Фоновый приём фото-снимков с веб-портала прямо в журнал Cerberus.exe в реальном времени
     stop_inbox_watcher = threading.Event()
 
     def _watch_web_inbox() -> None:

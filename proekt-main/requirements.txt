@@ -1,5 +1,5 @@
-# Зафиксированные зависимости FaceAccess v5.0 (Python 3.10–3.12)
-# Control Plane (FaceAccess.exe + ml_worker) + Data Plane (Flask RBAC) + Облачные БД
+# Зафиксированные зависимости Cerberus v5.0 (Python 3.10–3.12)
+# Control Plane (Cerberus.exe + ml_worker) + Data Plane (Flask RBAC) + Облачные БД
 opencv-python==4.10.0.84
 numpy==1.26.4
 pillow==10.4.0

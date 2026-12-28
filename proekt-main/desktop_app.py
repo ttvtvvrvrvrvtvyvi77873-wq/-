@@ -1,5 +1,5 @@
 """
-Временный настольный пульт FaceAccess (`desktop_app.py`).
+Временный настольный пульт Cerberus (`desktop_app.py`).
 =========================================================
 
 Зачем нужен этот файл (простыми словами, как для детского сада):
@@ -108,7 +108,7 @@ def format_event_row(
 # ГЛАВНОЕ ДИАЛОГОВОЕ ОКНО (Tkinter + OpenCV + face_recognizer)
 # ============================================================================
 
-class FaceAccessDesktopApp:
+class CerberusDesktopApp:
     """Удобное временное настольное окно, где всё видно сразу без браузера и консоли."""
 
     def __init__(self, db_path: Optional[Path] = None, csv_path: Optional[Path] = None) -> None:
@@ -182,7 +182,7 @@ class FaceAccessDesktopApp:
 
         # Создаём главное окно
         self.root = tk.Tk()
-        self.root.title("FaceAccess Desktop — Живой пульт распознавания (без сайта и БД)")
+        self.root.title("Cerberus Desktop — Живой пульт распознавания (без сайта и БД)")
         self.root.geometry("1220x740")
         self.root.minsize(1020, 640)
         self.root.configure(bg="#f1f5f9")
@@ -220,7 +220,7 @@ class FaceAccessDesktopApp:
 
         tk.Label(
             top,
-            text="FaceAccess Desktop",
+            text="Cerberus Desktop",
             fg="#ffffff",
             bg="#0f172a",
             font=("Segoe UI", 14, "bold"),
@@ -754,7 +754,7 @@ class FaceAccessDesktopApp:
 
 def launch_desktop_gui() -> None:
     """Точка входа для запуска настольного окна (`python desktop_app.py` или `python run.py --gui`)."""
-    app = FaceAccessDesktopApp()
+    app = CerberusDesktopApp()
     app.run()
 
 

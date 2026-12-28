@@ -22,7 +22,7 @@
 (function () {
   "use strict";
 
-  const API = window.FaceAccessAPI;
+  const API = window.CerberusAPI;
   const esc = API.escapeHtml;
   const toast = API.notify;
 
@@ -114,7 +114,7 @@
       } catch (_) {}
       updateThemeButtons(normalized);
       if (syncBackend && API && API.getToken && API.getToken()) {
-        // Тема хранится локально в браузере (настройки сервера меняются только в FaceAccess.exe)
+        // Тема хранится локально в браузере (настройки сервера меняются только в Cerberus.exe)
       }
     }
 
@@ -521,7 +521,7 @@
       if (!logEl) return;
       if (!events || events.length === 0) {
         logEl.innerHTML =
-          '<div class="list-group-item text-muted text-center py-4"><i class="bi bi-camera-video display-6"></i><p class="mt-2 mb-0">События распознавания из FaceAccess.exe и сервера появятся здесь автоматически.</p></div>';
+          '<div class="list-group-item text-muted text-center py-4"><i class="bi bi-camera-video display-6"></i><p class="mt-2 mb-0">События распознавания из Cerberus.exe и сервера появятся здесь автоматически.</p></div>';
         return;
       }
       logEl.innerHTML = events
@@ -549,7 +549,7 @@
             '<span class="fw-semibold text-truncate">' + esc(matched ? ev.name : (ev.name || "Неизвестное лицо")) + "</span>" +
             badge +
             "</div>" +
-            '<div class="small text-muted mt-1">Камера: ' + esc(ev.camera_id || "FaceAccess") + esc(emo) +
+            '<div class="small text-muted mt-1">Камера: ' + esc(ev.camera_id || "Cerberus") + esc(emo) +
             (ev.latency_ms ? " · " + Math.round(ev.latency_ms) + " мс" : "") + esc(timeNote) + "</div>" +
             "</div></div></div>"
           );
@@ -651,11 +651,11 @@
 
     function updateServerStatusBadge() {
       if (!statusEl || (streamMode !== "desktop_app" && streamMode !== "server_opencv")) return;
-      const lbl = currentCameraLabel || (streamMode === "desktop_app" ? "FaceAccess.exe" : "Серверная камера");
+      const lbl = currentCameraLabel || (streamMode === "desktop_app" ? "Cerberus.exe" : "Серверная камера");
       const fpsTxt = currentFps > 0 ? " · " + currentResLabel + " · " + currentFps + " FPS" : "";
       const badgeText =
         streamMode === "desktop_app"
-          ? "Синхронизировано с FaceAccess.exe (" + esc(lbl) + ")" + esc(fpsTxt)
+          ? "Синхронизировано с Cerberus.exe (" + esc(lbl) + ")" + esc(fpsTxt)
           : "Серверный поток активен (" + esc(lbl) + ")" + esc(fpsTxt);
       statusEl.innerHTML = '<span class="live-dot me-2"></span><span class="text-success fw-semibold">' + badgeText + "</span>";
     }
@@ -737,7 +737,7 @@
       if (btnStop) btnStop.disabled = false;
 
       streamMode = source === "desktop_app" ? "desktop_app" : "server_opencv";
-      currentCameraLabel = cameraLabel || (streamMode === "desktop_app" ? "FaceAccess.exe" : "Серверная камера");
+      currentCameraLabel = cameraLabel || (streamMode === "desktop_app" ? "Cerberus.exe" : "Серверная камера");
       lastFrameEtag = "";
       fpsCounterFrames = 0;
       fpsCounterStart = performance.now();
@@ -771,7 +771,7 @@
         try {
           const camId = camIdSelect ? camIdSelect.value : "";
           const card = await API.snapServerCamera(camId, Boolean(manual));
-          const desktopNote = card.synced_to_desktop ? " · фото отправлено в FaceAccess.exe" : "";
+          const desktopNote = card.synced_to_desktop ? " · фото отправлено в Cerberus.exe" : "";
           if (card.matched) {
             setText("lastEvent", card.name + " (" + Math.round((card.confidence || 0) * 100) + "%)");
             playBeep(true);
@@ -782,8 +782,8 @@
             if (manual) toast("Лицо не найдено в базе" + desktopNote, "warning");
           } else if (manual) {
             if (card.synced_to_desktop) {
-              setText("lastEvent", "Снимок отправлен в FaceAccess.exe");
-              toast("Снимок сохранён и отправлен в журнал FaceAccess.exe", "success");
+              setText("lastEvent", "Снимок отправлен в Cerberus.exe");
+              toast("Снимок сохранён и отправлен в журнал Cerberus.exe", "success");
             } else {
               toast(card.error || "Лицо в кадре не обнаружено", "info");
             }
@@ -811,7 +811,7 @@
         setText("faceCount", hasFace ? 1 : 0);
         drawBoxOnOverlay(hasFace ? card : null);
 
-        const desktopNote = card.synced_to_desktop ? " · фото отправлено в FaceAccess.exe" : "";
+        const desktopNote = card.synced_to_desktop ? " · фото отправлено в Cerberus.exe" : "";
         if (card.matched) {
           setText("lastEvent", card.name + " (" + Math.round((card.confidence || 0) * 100) + "%)");
           playBeep(true);
@@ -822,8 +822,8 @@
           if (manual) toast("Лицо не найдено в базе" + desktopNote, "warning");
         } else if (manual) {
           if (card.synced_to_desktop) {
-            setText("lastEvent", "Снимок отправлен в FaceAccess.exe");
-            toast("Снимок сохранён и отправлен в журнал FaceAccess.exe", "success");
+            setText("lastEvent", "Снимок отправлен в Cerberus.exe");
+            toast("Снимок сохранён и отправлен в журнал Cerberus.exe", "success");
           } else {
             setText("lastEvent", "Лицо не обнаружено");
             toast("Лицо в кадре не обнаружено", "info");
@@ -844,8 +844,8 @@
       userStoppedManually = false;
       const selectedCamId = camIdSelect ? camIdSelect.value : "";
 
-      // Шаг 1: Всегда сначала подключаемся к синхронизированному потоку FaceAccess.exe / серверному OpenCV
-      // (работает на любых устройствах по HTTP в Wi-Fi без ошибок getUserMedia и без конфликта с FaceAccess.exe!)
+      // Шаг 1: Всегда сначала подключаемся к синхронизированному потоку Cerberus.exe / серверному OpenCV
+      // (работает на любых устройствах по HTTP в Wi-Fi без ошибок getUserMedia и без конфликта с Cerberus.exe!)
       try {
         const res = await API.startServerCamera(selectedCamId);
         if (res && res.active) {
@@ -892,12 +892,12 @@
 
         const hint =
           (res && res.message) ||
-          "Включите камеру в приложении FaceAccess.exe — видеопоток синхронизируется сюда автоматически.";
-        if (placeholderTitle) placeholderTitle.textContent = "Ожидание видеопотока от FaceAccess.exe";
+          "Включите камеру в приложении Cerberus.exe — видеопоток синхронизируется сюда автоматически.";
+        if (placeholderTitle) placeholderTitle.textContent = "Ожидание видеопотока от Cerberus.exe";
         if (placeholderSub) placeholderSub.textContent = hint;
         toast(hint, "info");
       } catch (err) {
-        const hint = "Не удалось запустить серверную камеру. Включите её в FaceAccess.exe — поток появится автоматически.";
+        const hint = "Не удалось запустить серверную камеру. Включите её в Cerberus.exe — поток появится автоматически.";
         toast(hint, "info");
       }
     }
@@ -978,7 +978,7 @@
 
     await loadCameraStatsAndLog();
     await syncLiveBridgeState();
-    // Фоновая автосинхронизация списка камер и статуса потока из FaceAccess.exe
+    // Фоновая автосинхронизация списка камер и статуса потока из Cerberus.exe
     syncTimer = setInterval(syncLiveBridgeState, 3000);
   }
 
@@ -1132,7 +1132,7 @@
     if (btnStartEnrollCam && enrollCamVideo && enrollCamBox) {
       btnStartEnrollCam.addEventListener("click", async () => {
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-          return toast("Добавление фото через камеру выполняется в приложении FaceAccess.exe", "info");
+          return toast("Добавление фото через камеру выполняется в приложении Cerberus.exe", "info");
         }
         try {
           stopEnrollCamera();
@@ -1144,7 +1144,7 @@
           await enrollCamVideo.play();
           enrollCamBox.classList.remove("d-none");
         } catch (_) {
-          toast("Загрузите фото файлом или сделайте снимок в приложении FaceAccess.exe", "info");
+          toast("Загрузите фото файлом или сделайте снимок в приложении Cerberus.exe", "info");
         }
       });
     }
@@ -1199,13 +1199,13 @@
       const list = data.items || [];
       setText("peopleTotalBadge", list.length);
 
-      // На веб-портале Data Plane база людей доступна ТОЛЬКО для чтения (биометрия меняется локально в FaceAccess.exe)
+      // На веб-портале Data Plane база людей доступна ТОЛЬКО для чтения (биометрия меняется локально в Cerberus.exe)
       document.querySelectorAll('[data-bs-target="#addPersonModal"], #btnPeopleExportMysql').forEach((el) => el.classList.add("d-none"));
 
       if (!tbody) return;
       if (list.length === 0) {
         tbody.innerHTML =
-          '<tr><td colspan="10" class="text-center text-muted py-4">База людей пока пуста. Добавьте сотрудников с фото в приложении FaceAccess.exe.</td></tr>';
+          '<tr><td colspan="10" class="text-center text-muted py-4">База людей пока пуста. Добавьте сотрудников с фото в приложении Cerberus.exe.</td></tr>';
         return;
       }
 
@@ -1233,7 +1233,7 @@
             '<td><span class="badge ' + (p.reference_count > 0 ? "bg-info text-dark" : "bg-light text-muted border") + '">' + p.reference_count + " фото</span></td>" +
             '<td><span class="badge bg-' + (p.active ? "success" : "secondary") + '">' + (p.active ? "Активен" : "Деактивирован") + "</span></td>" +
             '<td class="text-muted small">' + esc(p.added || "") + "</td>" +
-            '<td class="text-nowrap"><span class="badge bg-light text-muted border" title="Редактирование только в FaceAccess.exe">Только чтение</span></td></tr>'
+            '<td class="text-nowrap"><span class="badge bg-light text-muted border" title="Редактирование только в Cerberus.exe">Только чтение</span></td></tr>'
         )
         .join("");
 
@@ -1587,14 +1587,14 @@
             ? "Постоянный ключ сервисного аккаунта key.json (автообновление навсегда)"
             : about.ydb_auth_configured
               ? "Подключение к Yandex Cloud YDB активно (РФ, 152-ФЗ)"
-              : "Выберите key.json в FaceAccess.exe -> Настройки и БД"
+              : "Выберите key.json в Cerberus.exe -> Настройки и БД"
         );
       } else if (dbBackend === "postgresql") {
         setText("settingsDbName", "PostgreSQL");
-        setText("settingsDbDetail", "Управляется локально через FaceAccess.exe");
+        setText("settingsDbDetail", "Управляется локально через Cerberus.exe");
       } else {
         setText("settingsDbName", "Локальная SQLite");
-        setText("settingsDbDetail", "Локальная база данных на диске сервера (управление в FaceAccess.exe)");
+        setText("settingsDbDetail", "Локальная база данных на диске сервера (управление в Cerberus.exe)");
       }
 
       const mode = String(about.web_access_mode || "lan");
@@ -1612,20 +1612,20 @@
       const ret = about.retention || {};
       if (ret.auto_cleanup_enabled === false) {
         setText("settingsRetentionValue", "Отключено");
-        setText("settingsRetentionDetail", "Измените auto_cleanup_enabled в файле faceaccess_settings.json, чтобы включить");
+        setText("settingsRetentionDetail", "Измените auto_cleanup_enabled в файле cerberus_settings.json, чтобы включить");
       } else {
         const days = Number(ret.retention_days || 7);
         const mins = Number(ret.cleanup_interval_minutes || 60);
         setText("settingsRetentionValue", "Удалять данные старше " + days + " дн.");
         setText(
           "settingsRetentionDetail",
-          "Берётся из файла faceaccess_settings.json (проверка каждые " + mins + " мин; сотрудники и камеры не удаляются)"
+          "Берётся из файла cerberus_settings.json (проверка каждые " + mins + " мин; сотрудники и камеры не удаляются)"
         );
       }
     } catch (_) {
-      setText("settingsDbName", "Управляется в FaceAccess.exe");
+      setText("settingsDbName", "Управляется в Cerberus.exe");
       setText("settingsWebMode", "Защищённый Data Plane");
-      setText("settingsRetentionValue", "По настройкам faceaccess_settings.json");
+      setText("settingsRetentionValue", "По настройкам cerberus_settings.json");
     }
   }
 
@@ -2079,8 +2079,8 @@
       const meRes = await API.me();
       const user = meRes && meRes.user;
       if (user) {
-        if (window.FaceAccessNav && typeof window.FaceAccessNav.render === "function") {
-          window.FaceAccessNav.render(user);
+        if (window.CerberusNav && typeof window.CerberusNav.render === "function") {
+          window.CerberusNav.render(user);
         }
         const allowed = Array.isArray(user.allowed_pages) ? user.allowed_pages : ["dashboard", "profile"];
         if (page && page !== "settings" && page !== "login" && !allowed.includes(page)) {
@@ -2100,7 +2100,7 @@
       return;
     }
 
-    // Фоновая проверка статуса аккаунта: если админ заблокирует пользователя в FaceAccess.exe,
+    // Фоновая проверка статуса аккаунта: если админ заблокирует пользователя в Cerberus.exe,
     // сайт выкинет его на login.html?reason=blocked даже без ручного F5
     const checkSessionAlive = () => {
       if (document.visibilityState === "hidden") return;

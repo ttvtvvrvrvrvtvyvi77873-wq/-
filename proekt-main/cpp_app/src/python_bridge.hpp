@@ -22,7 +22,7 @@
 
 #include "config_store.hpp"
 
-namespace faceaccess {
+namespace cerberus {
 
 class PythonBridge {
 public:
@@ -69,4 +69,4 @@ private:
 #endif
 };
 
-}  // namespace faceaccess
+}  // namespace cerberus

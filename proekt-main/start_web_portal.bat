@@ -7,7 +7,7 @@ set "FLASK_HOST=0.0.0.0"
 if "%FLASK_PORT%"=="" set "FLASK_PORT=5000"
 
 echo ==============================================================
-echo   FaceAccess Web Portal (Data Plane - Same Wi-Fi / LAN Mode)
+echo   Cerberus Web Portal (Data Plane - Same Wi-Fi / LAN Mode)
 echo ==============================================================
 echo   Only devices on the SAME Wi-Fi / LAN can access this portal.
 echo   Try opening one of these URLs on phones/PCs on your Wi-Fi:
@@ -18,8 +18,8 @@ for /f "tokens=2 delims=:" %%A in ('ipconfig ^| findstr /i "IPv4"') do (
 )
 echo.
 echo   If another Wi-Fi device cannot open the page, run once as Admin:
-echo     netsh advfirewall firewall add rule name="FaceAccess Web Portal TCP %FLASK_PORT%" dir=in action=allow protocol=TCP localport=%FLASK_PORT% profile=any
-echo   Or click "Port Wi-Fi" inside FaceAccess.exe -^> Settings.
+echo     netsh advfirewall firewall add rule name="Cerberus Web Portal TCP %FLASK_PORT%" dir=in action=allow protocol=TCP localport=%FLASK_PORT% profile=any
+echo   Or click "Port Wi-Fi" inside Cerberus.exe -^> Settings.
 echo ==============================================================
 echo.
 

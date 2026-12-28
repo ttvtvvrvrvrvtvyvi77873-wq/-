@@ -1,5 +1,5 @@
 /**
- * FaceAccess Control Plane v5.0 — Нативное C++17 приложение администратора (`cpp_app/src/main.cpp`).
+ * Cerberus Control Plane v5.0 — Нативное C++17 приложение администратора (`cpp_app/src/main.cpp`).
  * ===================================================================================================
  *
  * Архитектура v5.0 (Разделение плоскости управления и плоскости данных / Control Plane vs Data Plane):
@@ -56,7 +56,7 @@
 
 namespace {
 
-using namespace faceaccess;
+using namespace cerberus;
 
 constexpr UINT WM_APP_WORKER_EVENT = WM_APP + 10;
 constexpr UINT_PTR TIMER_TOAST_ID = 1;
@@ -714,7 +714,7 @@ bool draw_bmp_in_rect(Gdiplus::Graphics& g, const std::vector<uint8_t>& bmp, con
     return true;
 }
 
-// --- Фирменный HiDPI-диалог ввода в стиле FaceAccess (Тёмная/Светлая тема + выбор key.json) ---
+// --- Фирменный HiDPI-диалог ввода в стиле Cerberus (Тёмная/Светлая тема + выбор key.json) ---
 
 constexpr int ID_DLG_BROWSE = 205;
 constexpr int ID_DLG_CLOSE = 206;
@@ -946,7 +946,7 @@ LRESULT CALLBACK form_dialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
                 g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-                // Фон карточки в фирменном стиле FaceAccess
+                // Фон карточки в фирменном стиле Cerberus
                 Gdiplus::SolidBrush bg(gp_color(data->pal.card_bg));
                 g.FillRectangle(&bg, 0.0f, 0.0f, fw, fh);
 
@@ -1098,7 +1098,7 @@ bool prompt_form_dialog(HWND parent, FormDialogData& data) {
         wc.hInstance = hInst;
         wc.hbrBackground = nullptr;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = L"FaceAccessFormDialogV5";
+        wc.lpszClassName = L"CerberusFormDialogV5";
         RegisterClassExW(&wc);
         registered = true;
     }
@@ -1114,7 +1114,7 @@ bool prompt_form_dialog(HWND parent, FormDialogData& data) {
     EnableWindow(parent, FALSE);
     HWND dlg = CreateWindowExW(
         WS_EX_TOOLWINDOW,
-        L"FaceAccessFormDialogV5",
+        L"CerberusFormDialogV5",
         data.title.c_str(),
         WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
         x,
@@ -1150,7 +1150,7 @@ bool prompt_form_dialog(HWND parent, FormDialogData& data) {
 bool prompt_person_details(HWND parent, const ThemePalette& pal, float dpi_scale, const std::wstring& title, std::string& out_name, std::string& out_group) {
     FormDialogData d;
     d.title = title;
-    d.subtitle = L"Карточка сотрудника в локальной базе FaceAccess";
+    d.subtitle = L"Карточка сотрудника в локальной базе Cerberus";
     d.label1 = L"Имя и фамилия:";
     d.label2 = L"Группа / Класс / Отдел:";
     d.val2 = L"10 класс";
@@ -1176,7 +1176,7 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
     stroke_round_rect(g, shell, 16.0f, gp_color(st->pal.border), 1.0f);
 
     // Шапка карточки + 1-кнопочный рубильник Веб-сервера (Data Plane)
-    draw_text(g, L"FaceAccess Control Plane", {shell.X + 22, shell.Y + 14, 280, 24}, 17.0f, gp_color(st->pal.text_primary), true);
+    draw_text(g, L"Cerberus Control Plane", {shell.X + 22, shell.Y + 14, 280, 24}, 17.0f, gp_color(st->pal.text_primary), true);
     const std::wstring mode_lbl = (st->web_mode == "public") ? L"Для всех (сеть)" : L"Одна Wi-Fi сеть";
     const std::wstring sub = st->camera_running
                                  ? (L"Камера активна · " + std::to_wstring(st->live_latency_ms) + L" мс · Сайт (" + mode_lbl + L"): " + (st->web_running ? utf8_to_wide(st->web_url) : L"выкл"))
@@ -1679,7 +1679,7 @@ void render_page_system(Gdiplus::Graphics& g, AppState* st, float x, float y, fl
         db_sub_col = st->pal.tag_blue;
     } else {
         db_title = L"Хранилище базы данных (Локальная SQLite)";
-        db_sub = L"Активно: Локальная SQLite (backend/data/faceaccess.db — работает автономно без облака)";
+        db_sub = L"Активно: Локальная SQLite (backend/data/cerberus.db — работает автономно без облака)";
         db_sub_col = st->pal.tag_green;
     }
     draw_text(g, db_title, {c2.X + 18, c2.Y + 10, 560, 22}, 15.0f, gp_color(st->pal.text_primary), true);
@@ -2189,7 +2189,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "open_wifi_firewall") {
         const int safe_port = std::clamp(st->web_port, 1, 65535);
         const std::wstring args =
-            L"advfirewall firewall add rule name=\"FaceAccess Web Portal TCP " + std::to_wstring(safe_port) +
+            L"advfirewall firewall add rule name=\"Cerberus Web Portal TCP " + std::to_wstring(safe_port) +
             L"\" dir=in action=allow protocol=TCP localport=" + std::to_wstring(safe_port) + L" profile=any";
         HINSTANCE res = ShellExecuteW(st->hwnd, L"runas", L"netsh.exe", args.c_str(), nullptr, SW_HIDE);
         if (reinterpret_cast<intptr_t>(res) > 32) {
@@ -2556,10 +2556,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     AppState state;
     state.dpi = query_window_dpi(nullptr);
     state.dpi_scale = compute_dpi_scale(state.dpi);
-    state.project_root = faceaccess::find_project_root(exe_dir);
-    state.ini_path = state.project_root / "faceaccess_app.ini";
-    state.cfg = faceaccess::load_app_config(state.ini_path);
-    state.bridge = std::make_unique<faceaccess::PythonBridge>(state.project_root);
+    state.project_root = cerberus::find_project_root(exe_dir);
+    state.ini_path = state.project_root / "cerberus_app.ini";
+    state.cfg = cerberus::load_app_config(state.ini_path);
+    state.bridge = std::make_unique<cerberus::PythonBridge>(state.project_root);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -2569,7 +2569,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
     wc.hIconSm = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"FaceAccessModernDesktopWindow";
+    wc.lpszClassName = L"CerberusModernDesktopWindow";
     RegisterClassExW(&wc);
 
     RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
@@ -2585,7 +2585,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"FaceAccess Control Plane v5.0",
+        L"Cerberus Control Plane v5.0",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
         sx,
         sy,
@@ -2619,10 +2619,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
 // Кросс-платформенная сборка для Linux / macOS (консольный Control Plane клиент к ml_worker.py)
 int main(int argc, char** argv) {
-    using namespace faceaccess;
+    using namespace cerberus;
 
     const auto root = find_project_root(std::filesystem::current_path());
-    const auto ini_path = root / "faceaccess_app.ini";
+    const auto ini_path = root / "cerberus_app.ini";
     AppConfig cfg = load_app_config(ini_path);
 
     for (int i = 1; i < argc; ++i) {
@@ -2634,7 +2634,7 @@ int main(int argc, char** argv) {
     }
 
     PythonBridge bridge(root);
-    std::cout << "[FaceAccess Control Plane C++17 v5.0] Корень: " << root << " | Тема: " << theme_to_string(cfg.theme) << "\n";
+    std::cout << "[Cerberus Control Plane C++17 v5.0] Корень: " << root << " | Тема: " << theme_to_string(cfg.theme) << "\n";
     if (!bridge.start_worker([](const std::string& line) {
             const std::string ev = json_get_string(line, "event");
             if (ev == "log" || ev == "toast") {

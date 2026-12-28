@@ -20,7 +20,7 @@ def create_local_backup(
     """Создаёт одновременно JSON-снимок и копию файла SQLite с временной меткой."""
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    json_file = backup_dir / f"faceaccess_backup_{stamp}.json"
+    json_file = backup_dir / f"cerberus_backup_{stamp}.json"
     full_payload = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "version": "5.0.0",
@@ -30,7 +30,7 @@ def create_local_backup(
 
     db_copy_path = ""
     if sqlite_path.exists() and sqlite_path.is_file():
-        db_copy = backup_dir / f"faceaccess_db_{stamp}.db"
+        db_copy = backup_dir / f"cerberus_db_{stamp}.db"
         shutil.copy2(sqlite_path, db_copy)
         db_copy_path = str(db_copy)
 
@@ -46,7 +46,7 @@ def create_local_backup(
 def list_local_backups(backup_dir: Path, limit: int = 20) -> List[Dict[str, Any]]:
     if not backup_dir.exists():
         return []
-    files = sorted(backup_dir.glob("faceaccess_backup_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted(backup_dir.glob("cerberus_backup_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     out: List[Dict[str, Any]] = []
     for f in files[:limit]:
         st = f.stat()

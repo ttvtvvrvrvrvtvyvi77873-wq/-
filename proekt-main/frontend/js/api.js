@@ -3,7 +3,7 @@
  * =========================================================================
  * Поддерживает:
  * - Авторизацию Bearer и кэширование роли RBAC (`manager`, `security`, `employee`, `staff`)
- * - Подачу заявки на доступ (`requestAccess`) для подтверждения в локальном FaceAccess.exe
+ * - Подачу заявки на доступ (`requestAccess`) для подтверждения в локальном Cerberus.exe
  * - Персональную сводку опозданий (`getMyAttendance`) для сотрудников и персонала
  * - Безопасное скачивание отчётов и обработку 401/403 (Control Plane Only)
  */
@@ -12,7 +12,7 @@
   "use strict";
 
   const API_BASE = (global.FACEACCESS_API_BASE || "").replace(/\/$/, "");
-  const TOKEN_KEY = "faceaccess_session_token";
+  const TOKEN_KEY = "cerberus_session_token";
   const USER_OBJ_KEY = "fa-user-obj";
 
   function getToken() {
@@ -36,8 +36,8 @@
         global.localStorage.setItem(USER_OBJ_KEY, str);
       }
       if (user.email) global.localStorage.setItem("fa-user", user.email);
-      if (global.FaceAccessNav && typeof global.FaceAccessNav.render === "function") {
-        global.FaceAccessNav.render(user);
+      if (global.CerberusNav && typeof global.CerberusNav.render === "function") {
+        global.CerberusNav.render(user);
       }
     } else {
       global.sessionStorage.removeItem(USER_OBJ_KEY);
@@ -177,14 +177,14 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "faceaccess_report.html";
+    a.download = "cerberus_report.html";
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
   }
 
-  const FaceAccessAPI = {
+  const CerberusAPI = {
     getToken,
     setToken,
     getCachedUser,
@@ -360,7 +360,13 @@
     // --- 8. Справочная информация ---
     getSettings: () => apiRequest("/api/settings"),
     getSystemAbout: () => apiRequest("/api/system/about"),
+    listPermissions: () => apiRequest("/api/permissions"),
+    listRoles: () => apiRequest("/api/roles"),
+    saveRole: (payload) =>
+      apiRequest("/api/roles", { method: "POST", body: JSON.stringify(payload) }),
+    deleteRole: (name) =>
+      apiRequest("/api/roles/" + encodeURIComponent(name), { method: "DELETE" }),
   };
 
-  global.FaceAccessAPI = FaceAccessAPI;
+  global.CerberusAPI = CerberusAPI;
 })(window);

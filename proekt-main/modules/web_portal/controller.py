@@ -8,7 +8,7 @@
      - `lan`    («Одна Wi-Fi сеть», `0.0.0.0:5000`) — сайт доступен только устройствам в вашей
        Wi-Fi / LAN сети (или на раздаваемой точке доступа). Внешний интернет отсекается бэкендом.
      - `public` («Для всех (сеть)», `0.0.0.0:5000`) — сайт открыт для всех устройств (Wi-Fi, VPN,
-       внешние подключения) и работает автономно даже после закрытия `FaceAccess.exe`.
+       внешние подключения) и работает автономно даже после закрытия `Cerberus.exe`.
        Сотрудники всегда видят только страницу входа и свои данные по RBAC, БЕЗ доступа к админке!
 """
 
@@ -83,7 +83,7 @@ def is_windows_firewall_open(port: int) -> bool:
         return True
     try:
         port_i = max(1, min(65535, int(port)))
-        rule_name = f"FaceAccess Web Portal TCP {port_i}"
+        rule_name = f"Cerberus Web Portal TCP {port_i}"
         res = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
             stdout=subprocess.DEVNULL,
@@ -215,7 +215,7 @@ class WebServerController:
                     return True
                 self._proc = None
 
-            # Проверяем автономно работающий веб-сервер (даже если FaceAccess.exe закрывали!)
+            # Проверяем автономно работающий веб-сервер (даже если Cerberus.exe закрывали!)
             saved = self._read_pid_state()
             if saved:
                 pid = int(saved.get("pid", 0))
@@ -303,7 +303,7 @@ class WebServerController:
             }
             if detached:
                 # В режиме «Для всех в сети» веб-портал стартует автономно:
-                # его можно не закрывать при выходе из FaceAccess.exe, и сотрудники
+                # его можно не закрывать при выходе из Cerberus.exe, и сотрудники
                 # спокойно заходят на страницу входа, даже не трогая админское приложение.
                 log_path = self.repo_root / "desktop_data" / "web_portal.log"
                 log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -394,7 +394,7 @@ class WebServerController:
 
     def shutdown_on_app_exit(self) -> None:
         """
-        Вызывается при закрытии FaceAccess.exe:
+        Вызывается при закрытии Cerberus.exe:
         В сетевых режимах (`lan` и `public`) веб-портал остаётся работать автономно для сотрудников!
         """
         if self.access_mode in ("lan", "public"):

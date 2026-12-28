@@ -2,14 +2,14 @@
 Автоудаление устаревших данных по расписанию из внешнего файла настроек (`modules/database/retention.py`).
 ========================================================================================================
 
-Читает пользовательский файл `faceaccess_settings.json` в корне проекта (по умолчанию `retention_days = 7`).
+Читает пользовательский файл `cerberus_settings.json` в корне проекта (по умолчанию `retention_days = 7`).
 Если администратор меняет срок хранения в файле (например, с 7 на 31 день), изменения автоматически
 подхватываются на следующем цикле очистки без перезапуска приложения.
 
 Безопасность:
 - Никогда не удаляет учётные записи (`users`), зарегистрированных сотрудников/биометрию (`people`) и камеры (`cameras`).
 - Удаляет только старые операционные данные: посещаемость (`attendance`), уведомления (`notifications`),
-  истекшие сессии, опционально отчёты/аудит и старые записи/фото журнала `FaceAccess.exe`.
+  истекшие сессии, опционально отчёты/аудит и старые записи/фото журнала `Cerberus.exe`.
 - Все пути к удаляемым фото и бэкапам нормализуются через `.resolve()` и строго ограничиваются своими каталогами.
 """
 
@@ -27,11 +27,11 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 logger = logging.getLogger("modules.database.retention")
 
-SETTINGS_FILENAME = "faceaccess_settings.json"
+SETTINGS_FILENAME = "cerberus_settings.json"
 
 DEFAULT_RETENTION_DICT: Dict[str, Any] = {
     "_comment": (
-        "Настройки автоудаления старых данных FaceAccess. "
+        "Настройки автоудаления старых данных Cerberus. "
         "Отредактируйте retention_days (например, 7, 14 или 31) и сохраните файл — "
         "новые правила применяются автоматически без перезапуска."
     ),
@@ -94,7 +94,7 @@ def resolve_settings_path(repo_root: Path) -> Path:
 
 
 def ensure_retention_settings_file(settings_path: Path) -> Path:
-    """Создаёт `faceaccess_settings.json` со сроком хранения 7 дней, если файл ещё отсутствует."""
+    """Создаёт `cerberus_settings.json` со сроком хранения 7 дней, если файл ещё отсутствует."""
     target = Path(settings_path)
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -105,7 +105,7 @@ def ensure_retention_settings_file(settings_path: Path) -> Path:
 
 
 def load_retention_settings(settings_path: Path) -> RetentionSettings:
-    """Читает и валидирует настройки автоудаления из `faceaccess_settings.json`."""
+    """Читает и валидирует настройки автоудаления из `cerberus_settings.json`."""
     target = ensure_retention_settings_file(settings_path)
     raw: Dict[str, Any] = {}
     try:
@@ -177,8 +177,8 @@ def run_database_retention_cleanup(
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """
-    Читает `faceaccess_settings.json` и удаляет все устаревшие записи из SQLite,
-    журнала `FaceAccess.exe` (вместе со снимками) и (при включении) старых бэкапов.
+    Читает `cerberus_settings.json` и удаляет все устаревшие записи из SQLite,
+    журнала `Cerberus.exe` (вместе со снимками) и (при включении) старых бэкапов.
     """
     cfg = load_retention_settings(settings_path)
     if not cfg.auto_cleanup_enabled:
@@ -262,7 +262,7 @@ def run_database_retention_cleanup(
 class RetentionScheduler:
     """
     Фоновый планировщик автоочистки БД.
-    При каждом цикле заново читает `faceaccess_settings.json`, чтобы изменение срока хранения
+    При каждом цикле заново читает `cerberus_settings.json`, чтобы изменение срока хранения
     (например, с 7 на 31 день) вступало в силу без перезапуска приложения.
     """
 
@@ -315,7 +315,7 @@ class RetentionScheduler:
                 wait_sec = max(60, int(cfg.cleanup_interval_minutes) * 60)
                 self._stop_event.wait(wait_sec)
 
-        self._thread = threading.Thread(target=_loop, daemon=True, name="faceaccess-retention")
+        self._thread = threading.Thread(target=_loop, daemon=True, name="cerberus-retention")
         self._thread.start()
 
     def stop(self) -> None:

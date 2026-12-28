@@ -1,5 +1,5 @@
 """
-Настройки бэкенда FaceAccess v5.0 (`backend/config.py`).
+Настройки бэкенда Cerberus v5.0 (`backend/config.py`).
 ========================================================
 Читает параметры из `.env` в корне проекта (без внешних библиотек).
 Поддерживает SQLite, Yandex Cloud YDB Serverless (РФ, 152-ФЗ, Always Free) и PostgreSQL.
@@ -113,7 +113,7 @@ def get_config() -> BackendConfig:
         max_upload_mb=int(os.environ.get("MAX_UPLOAD_MB", "10")),
         cors_allowed_origins=origins,
         db_backend=os.environ.get("DB_BACKEND", "sqlite").strip().lower(),
-        sqlite_path=Path(os.environ.get("SQLITE_PATH", str(data_dir / "faceaccess.db"))),
+        sqlite_path=Path(os.environ.get("SQLITE_PATH", str(data_dir / "cerberus.db"))),
         database_url=os.environ.get("DATABASE_URL", "").strip(),
         ydb_endpoint=os.environ.get("YDB_ENDPOINT", "").strip() or "grpcs://ydb.serverless.yandexcloud.net:2135",
         ydb_database=os.environ.get("YDB_DATABASE", "").strip() or "/ru-central1/b1gsi8ph6dfbv04cq0a0/etnfi15v3alc5ai2m3ub",
@@ -126,7 +126,7 @@ def get_config() -> BackendConfig:
         mysql_port=int(os.environ.get("MYSQL_PORT", "3306")),
         mysql_user=os.environ.get("MYSQL_USER", ""),
         mysql_password=os.environ.get("MYSQL_PASSWORD", ""),
-        mysql_database=os.environ.get("MYSQL_DATABASE", "faceaccess"),
+        mysql_database=os.environ.get("MYSQL_DATABASE", "cerberus"),
         faces_db_path=Path(os.environ.get("FACES_DB_PATH", str(data_dir / default_faces_file))),
         use_aes_encryption=use_aes,
         work_start_hour=work_h,

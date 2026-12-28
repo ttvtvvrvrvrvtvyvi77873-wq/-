@@ -1,10 +1,10 @@
-# FaceAccess v5.0 — Двухуровневая СКУД (Control Plane + Data Plane + RBAC + 152-ФЗ)
+# Cerberus v5.0 — Двухуровневая СКУД (Control Plane + Data Plane + RBAC + 152-ФЗ)
 
 ## Архитектура системы
 
 Проект разделён на два физически изолированных уровня — по принципу банковских и режимных СКУД (**разделение плоскости управления и плоскости данных**):
 
-1. **Control Plane (`FaceAccess.exe` на C++17 + `cpp_app/scripts/ml_worker.py`)** — работает **строго локально** на сервере, не торчит в интернет:
+1. **Control Plane (`Cerberus.exe` на C++17 + `cpp_app/scripts/ml_worker.py`)** — работает **строго локально** на сервере, не торчит в интернет:
    - Включение / выключение веб-портала одной кнопкой;
    - Подтверждение заявок на аккаунты сайта с назначением RBAC-роли;
    - Управление камерами и зонами + живое HD 720p распознавание с учётом «Зашёл / Ушёл»;
@@ -34,23 +34,23 @@ modules/
 
 ## Бесплатная облачная БД в РФ (152-ФЗ)
 
-По умолчанию работает локальный **SQLite** (`backend/data/faceaccess.db`), но в коде уже встроен провайдер **Yandex Cloud YDB Serverless**:
+По умолчанию работает локальный **SQLite** (`backend/data/cerberus.db`), но в коде уже встроен провайдер **Yandex Cloud YDB Serverless**:
 - **Тариф Always Free (бесплатно навсегда)**: 1 000 000 RU/мес + 1 ГБ SSD;
 - **100% в России** (дата-центры в РФ, работает без VPN, аттестация 152-ФЗ).
 
 Как подключить, когда будут готовы данные:
 1. Создайте Serverless-базу в [console.yandex.cloud](https://console.yandex.cloud/) -> раздел **YDB**.
-2. В `FaceAccess.exe` откройте вкладку **«Система, Секреты и БД»** -> выберите **Yandex YDB (РФ)** -> нажмите **«Ввести ключи»** (или впишите `DB_BACKEND=yandex_ydb`, `YDB_ENDPOINT`, `YDB_DATABASE`, `YDB_ACCESS_TOKEN` в `.env`).
+2. В `Cerberus.exe` откройте вкладку **«Система, Секреты и БД»** -> выберите **Yandex YDB (РФ)** -> нажмите **«Ввести ключи»** (или впишите `DB_BACKEND=yandex_ydb`, `YDB_ENDPOINT`, `YDB_DATABASE`, `YDB_ACCESS_TOKEN` в `.env`).
 3. Установите драйвер: `pip install ydb` и нажмите **«Тест БД»** / **«Синхр. БД»**.
 *(Также поддерживается любой PostgreSQL через `DB_BACKEND=postgresql` и `DATABASE_URL` — например, Timeweb Cloud / Selectel / Yandex PG).*
 
 ## Быстрый запуск на Windows
 
 ```bat
-:: 1. Сборка C++17 консоли администратора FaceAccess.exe + установка пакетов + ярлык
+:: 1. Сборка C++17 консоли администратора Cerberus.exe + установка пакетов + ярлык
 cpp_app\build_windows.bat
 
-:: 2. Запуск FaceAccess.exe (внутри кнопкой «Веб-сайт: ВКЛ» поднимается Data Plane)
+:: 2. Запуск Cerberus.exe (внутри кнопкой «Веб-сайт: ВКЛ» поднимается Data Plane)
 ::    Либо запуск только веб-портала вручную:
 python run.py
 ```

@@ -1,5 +1,5 @@
 """
-Автотесты FaceAccess v5.0 (`tests/test_backend_api.py`).
+Автотесты Cerberus v5.0 (`tests/test_backend_api.py`).
 ========================================================
 
 Проверяют ВСЮ двухуровневую архитектуру (Control Plane + Data Plane + RBAC + модули):
@@ -61,6 +61,17 @@ from modules.secrets_vault import SecretsVault
 # ---------------------------------------------------------------------------
 
 
+def _grant(db, name, label, perms, pages, landing, self_scoped=False):
+    db.upsert_role(name, label, "", landing, pages, perms, self_scoped)
+
+
+def _demo_roles(db):
+    _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
+    _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
+    _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
+    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+
+
 def test_scrypt_password_hashing_and_verification() -> None:
     pw_hash = hash_password("SuperSecret123!")
     assert pw_hash.startswith("scrypt$")
@@ -70,6 +81,7 @@ def test_scrypt_password_hashing_and_verification() -> None:
 
 def test_db_users_pending_approval_and_rbac_roles(tmp_path: Path) -> None:
     db = Database(tmp_path / "test.db")
+    _demo_roles(db)
     assert db.has_any_user() is False
 
     # Сотрудник подаёт заявку через веб-портал (Data Plane) -> статус pending
@@ -88,7 +100,7 @@ def test_db_users_pending_approval_and_rbac_roles(tmp_path: Path) -> None:
     auth_pending = db.authenticate_user("anna@factory.ru", "StrongPass123!")
     assert auth_pending is not None and auth_pending["account_status"] == "pending"
 
-    # Админ в локальной консоли FaceAccess.exe подтверждает аккаунт с ролью staff
+    # Админ в локальной консоли Cerberus.exe подтверждает аккаунт с ролью staff
     approved = db.approve_user(req["id"], role="staff")
     assert approved is not None
     assert approved["account_status"] == "approved"
@@ -149,16 +161,18 @@ def test_db_people_attendance_personal_summary_and_cameras(tmp_path: Path) -> No
 
 
 def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
-    # 1. RBAC матрица
-    assert can_perform_action("manager", "analytics:read") is True
-    assert can_perform_action("manager", "camera:view") is False
-    assert can_perform_action("security", "camera:view") is True
-    assert can_perform_action("security", "reports:generate") is False
-    assert is_self_scoped_role("employee") is True
-    assert is_self_scoped_role("staff") is True
-    assert is_self_scoped_role("security") is False
-    assert default_landing_page("staff") == "index.html"
-    assert default_landing_page("security") == "camera.html"
+    db = Database(tmp_path / "rbac.db")
+    _demo_roles(db)
+    by_name = {r["name"]: r for r in db.list_roles()}
+    assert "analytics:read" in by_name["manager"]["permissions"]
+    assert "camera:view" not in by_name["manager"]["permissions"]
+    assert "camera:view" in by_name["security"]["permissions"]
+    assert "reports:generate" not in by_name["security"]["permissions"]
+    assert by_name["employee"]["self_scoped"] is True
+    assert by_name["staff"]["self_scoped"] is True
+    assert by_name["security"]["self_scoped"] is False
+    assert by_name["staff"]["landing"] == "index.html"
+    assert by_name["security"]["landing"] == "camera.html"
 
     # 2. PresenceTracker (1 раз зашёл -> 2 раз ушёл)
     assert PresenceTracker.next_state(False) == (True, "Зашёл")
@@ -180,7 +194,7 @@ def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
     assert ydb_res["ok"] is False
 
     # 5. Бэкап и мониторинг здоровья
-    db_file = tmp_path / "faceaccess.db"
+    db_file = tmp_path / "cerberus.db"
     db_file.write_bytes(b"SQLite-test")
     bkp = create_local_backup(tmp_path / "backups", db_file, {"people": [], "attendance": []})
     assert Path(bkp["json_path"]).exists()
@@ -282,10 +296,10 @@ def _make_test_app(tmp_path: Path):
     front = tmp_path / "frontend"
     (front / "css").mkdir(parents=True)
     (front / "js").mkdir(parents=True)
-    (front / "index.html").write_text("<html>FaceAccess</html>", encoding="utf-8")
+    (front / "index.html").write_text("<html>Cerberus</html>", encoding="utf-8")
     (front / "css" / "style.css").write_text("body { margin: 0; }", encoding="utf-8")
     (front / "js" / "main.js").write_text("console.log('ok');", encoding="utf-8")
-    (front / "manifest.json").write_text('{"name":"FaceAccess"}', encoding="utf-8")
+    (front / "manifest.json").write_text('{"name":"Cerberus"}', encoding="utf-8")
 
     cfg = BackendConfig(
         project_root=tmp_path,
@@ -307,7 +321,7 @@ def _make_test_app(tmp_path: Path):
         mysql_port=3306,
         mysql_user="",
         mysql_password="",
-        mysql_database="faceaccess",
+        mysql_database="cerberus",
         faces_db_path=tmp_path / "faces.json",
         use_aes_encryption=False,
         work_start_hour=8,
@@ -322,6 +336,7 @@ def _make_test_app(tmp_path: Path):
         onnx_model_path="",
     )
     db = Database(cfg.sqlite_path)
+    _demo_roles(db)
     app = create_app(config=cfg, db=db, ml=_StubMLService(db))
     return app, db
 
@@ -341,7 +356,7 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     assert client.get("/api/system/architecture").status_code == 200
     assert client.get("/api/dashboard").status_code == 401
 
-    # 2. Заявка на доступ через сайт -> логин блокируется до одобрения в FaceAccess.exe
+    # 2. Заявка на доступ через сайт -> логин блокируется до одобрения в Cerberus.exe
     r_req = client.post(
         "/api/auth/request-access",
         json={
@@ -453,7 +468,7 @@ def test_no_unregistered_login_blocked_kickout_and_wifi_lan_guard(tmp_path: Path
 
     assert client.get("/api/auth/me", headers=headers).status_code == 200
 
-    # Админ нажимает «Блок» в FaceAccess.exe
+    # Админ нажимает «Блок» в Cerberus.exe
     db.block_user(req["id"])
 
     # При обновлении страницы /api/auth/me сразу отдаёт 401 + code=account_blocked
@@ -598,7 +613,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     app, db = _make_test_app(tmp_path)
     client = app.test_client()
 
-    # Добавляем камеру в общую БД (как делает FaceAccess.exe через CameraRegistry)
+    # Добавляем камеру в общую БД (как делает Cerberus.exe через CameraRegistry)
     db.add_camera("КПП Северный", zone="Северная проходная", source="0")
     db.record_attendance("Анна Смирнова", camera_id="КПП Северный", confidence=0.93, work_start_hour=8, work_start_minute=30)
 
@@ -616,7 +631,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     assert client.get("/api/camera/live-state", headers=emp_h).status_code == 403
     assert client.post("/api/camera/server-start", json={}, headers=emp_h).status_code == 403
 
-    # Имитируем активный поток от FaceAccess.exe в desktop_data/live_bridge
+    # Имитируем активный поток от Cerberus.exe в desktop_data/live_bridge
     bridge_dir = (Path(__file__).resolve().parent.parent / "desktop_data" / "live_bridge").resolve()
     bridge_dir.mkdir(parents=True, exist_ok=True)
     frame_file = bridge_dir / "live_web.jpg"
@@ -656,13 +671,13 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
         assert fr_res.mimetype == "image/jpeg"
         assert fr_res.data == fake_jpg
 
-        # Нажатие «Запустить» на сайте при активной камере FaceAccess.exe подключается к её потоку
+        # Нажатие «Запустить» на сайте при активной камере Cerberus.exe подключается к её потоку
         start_res = client.post("/api/camera/server-start", json={"camera_id": "1"}, headers=sec_h)
         assert start_res.status_code == 200
         assert start_res.get_json()["active"] is True
         assert start_res.get_json()["source"] == "desktop_app"
 
-        # /api/camera/log подтягивает распознавания из общей БД FaceAccess.exe
+        # /api/camera/log подтягивает распознавания из общей БД Cerberus.exe
         log_res = client.get("/api/camera/log", headers=sec_h)
         assert log_res.status_code == 200
         assert any(ev["name"] == "Анна Смирнова" for ev in log_res.get_json()["events"])
@@ -692,7 +707,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
-    # 1. Имитируем HD-кадр от FaceAccess.exe и проверяем ETag / 304 Not Modified (высокий FPS без лишнего трафика)
+    # 1. Имитируем HD-кадр от Cerberus.exe и проверяем ETag / 304 Not Modified (высокий FPS без лишнего трафика)
     bridge_dir = desktop_dir / "live_bridge"
     bridge_dir.mkdir(parents=True, exist_ok=True)
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
@@ -725,7 +740,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     assert r2.status_code == 304
     assert r2.data == b""
 
-    # 2. Снимок с веб-сайта (`POST /api/camera/server-snap`) сохраняет JPEG и кладёт событие в web_inbox для FaceAccess.exe
+    # 2. Снимок с веб-сайта (`POST /api/camera/server-snap`) сохраняет JPEG и кладёт событие в web_inbox для Cerberus.exe
     snap_res = client.post("/api/camera/server-snap", json={"camera_id": "Главный вход HD", "manual": True}, headers=sec_h)
     assert snap_res.status_code == 200
     snap_body = snap_res.get_json()
@@ -769,7 +784,7 @@ def test_retention_settings_file_default_7_and_custom_31_days(tmp_path: Path) ->
     db.record_attendance("Иван Петров", camera_id="cam-1", event_dt=datetime(2026, 5, 31, 9, 0))
     db.record_attendance("Иван Петров", camera_id="cam-1", event_dt=datetime(2026, 6, 13, 9, 0))
 
-    settings_file = tmp_path / "faceaccess_settings.json"
+    settings_file = tmp_path / "cerberus_settings.json"
     ensure_retention_settings_file(settings_file)
     default_cfg = load_retention_settings(settings_file)
     assert default_cfg.auto_cleanup_enabled is True

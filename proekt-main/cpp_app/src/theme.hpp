@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <string>
 
-namespace faceaccess {
+namespace cerberus {
 
 enum class ThemeMode {
     Light,
@@ -160,4 +160,4 @@ inline float unscale_px_dip(int physical_px, float dpi_scale) {
     return static_cast<float>(physical_px) / safe_scale;
 }
 
-}  // namespace faceaccess
+}  // namespace cerberus

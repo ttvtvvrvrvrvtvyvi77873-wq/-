@@ -173,7 +173,7 @@ def write_bgr_to_bmp(bgr_frame: Any, out_path: Path) -> bool:
             return True
         except (PermissionError, OSError):
             # Windows: os.replace не может перезаписать файл, открытый другим
-            # процессом (GDI+ в FaceAccess.exe). Переходим к прямому режиму.
+            # процессом (GDI+ в Cerberus.exe). Переходим к прямому режиму.
             try:
                 tmp_path.unlink(missing_ok=True)
             except Exception:

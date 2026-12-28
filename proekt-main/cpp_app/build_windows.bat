@@ -2,14 +2,14 @@
 setlocal
 
 echo ==============================================================
-echo   FaceAccess v5.0 Builder (Control Plane + Web Data Plane)
+echo   Cerberus v5.0 Builder (Control Plane + Web Data Plane)
 echo ==============================================================
 echo.
 
 set "SCRIPT_DIR=%~dp0"
 for %%I in ("%SCRIPT_DIR%..") do set "REPO_ROOT=%%~fI"
-set "OUT_EXE=%REPO_ROOT%\FaceAccess.exe"
-set "ICO_FILE=%SCRIPT_DIR%assets\faceaccess.ico"
+set "OUT_EXE=%REPO_ROOT%\Cerberus.exe"
+set "ICO_FILE=%SCRIPT_DIR%assets\cerberus.ico"
 set "RC_FILE=%SCRIPT_DIR%assets\app_icon.rc"
 set "RES_FILE=%SCRIPT_DIR%assets\app_icon.res"
 
@@ -64,7 +64,7 @@ if not errorlevel 1 (
 )
 
 echo     Installing precompiled wheels (opencv-python, numpy, pillow, flask, psutil)...
-echo     (This runs once during build so FaceAccess.exe and Web Portal start ready to use.)
+echo     (This runs once during build so Cerberus.exe and Web Portal start ready to use.)
 "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --only-binary=:all: --disable-pip-version-check opencv-python numpy pillow flask psutil
 if errorlevel 1 (
     echo     [info] Retrying without strict binary-only flag...
@@ -73,7 +73,7 @@ if errorlevel 1 (
 
 "%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask" >nul 2>&1
 if not errorlevel 1 (
-    echo     [OK] All FaceAccess Python libraries installed successfully!
+    echo     [OK] All Cerberus Python libraries installed successfully!
 ) else (
     echo     [warn] Could not verify install. Check internet connection or run pip manually.
 )
@@ -100,7 +100,7 @@ echo     [OK] Yandex Cloud YDB SDK installed successfully!
 
 :GEN_ICON
 echo.
-echo [2/5] Generating FaceID icon (faceaccess.ico)...
+echo [2/5] Generating FaceID icon (cerberus.ico)...
 "%PY_CMD%" %PY_ARGS% "%SCRIPT_DIR%scripts\generate_icon.py" "%ICO_FILE%"
 goto :FIND_COMPILER
 
@@ -168,7 +168,7 @@ popd
 if "%WERR%"=="0" set "RES_ARG=%RES_FILE%"
 
 :MINGW_COMPILE
-echo     Compiling FaceAccess.exe (C++17 + GDI+ smooth UI)...
+echo     Compiling Cerberus.exe (C++17 + GDI+ smooth UI)...
 if defined RES_ARG (
     "%GPP_BIN%" -std=c++17 -O2 -finput-charset=UTF-8 -DUNICODE -D_UNICODE -mwindows -municode -static-libgcc -static-libstdc++ -I"%SCRIPT_DIR%src" "%SCRIPT_DIR%src\main.cpp" "%SCRIPT_DIR%src\python_bridge.cpp" "%RES_ARG%" -lgdiplus -lcomdlg32 -lole32 -ldwmapi -lshell32 -lgdi32 -luser32 -o "%OUT_EXE%"
 ) else (
@@ -195,10 +195,10 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-if exist "%SCRIPT_DIR%build\Release\FaceAccess.exe" copy /Y "%SCRIPT_DIR%build\Release\FaceAccess.exe" "%OUT_EXE%" >nul
-if exist "%SCRIPT_DIR%build\FaceAccess.exe" copy /Y "%SCRIPT_DIR%build\FaceAccess.exe" "%OUT_EXE%" >nul
+if exist "%SCRIPT_DIR%build\Release\Cerberus.exe" copy /Y "%SCRIPT_DIR%build\Release\Cerberus.exe" "%OUT_EXE%" >nul
+if exist "%SCRIPT_DIR%build\Cerberus.exe" copy /Y "%SCRIPT_DIR%build\Cerberus.exe" "%OUT_EXE%" >nul
 if not exist "%OUT_EXE%" (
-    echo [ERROR] FaceAccess.exe was not produced by CMake.
+    echo [ERROR] Cerberus.exe was not produced by CMake.
     pause
     exit /b 1
 )
@@ -242,13 +242,13 @@ goto :MAKE_SHORTCUT
 :MAKE_SHORTCUT
 echo.
 echo [4/5] Build succeeded: %OUT_EXE%
-echo [5/5] Creating Desktop shortcut "FaceAccess FaceID"...
+echo [5/5] Creating Desktop shortcut "Cerberus FaceID"...
 cscript //nologo "%SCRIPT_DIR%scripts\create_shortcut.vbs" "%OUT_EXE%" "%REPO_ROOT%"
 
 echo.
 echo ==============================================================
-echo   DONE! OpenCV + FaceAccess.exe are ready.
-echo   Double-click "FaceAccess FaceID" on your Desktop!
+echo   DONE! OpenCV + Cerberus.exe are ready.
+echo   Double-click "Cerberus FaceID" on your Desktop!
 echo ==============================================================
 pause
 exit /b 0

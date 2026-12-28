@@ -30,7 +30,7 @@
             <div class="logo-badge mx-auto mb-3" style="width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; background: var(--brand); color: #fff; font-size: 1.7rem;">
                 <i class="bi bi-shield-lock-fill"></i>
             </div>
-            <h2 class="h4 mb-1 fw-bold" id="authTitle">FaceAccess v5.0</h2>
+            <h2 class="h4 mb-1 fw-bold" id="authTitle">Cerberus v5.0</h2>
             <p class="text-muted small mb-0" id="authSubtitle">Веб-портал сотрудников (Data Plane · RBAC)</p>
         </div>
 
@@ -48,7 +48,7 @@
                 <i class="bi bi-slash-circle-fill fs-5 flex-shrink-0 mt-1"></i>
                 <div>
                     <div class="fw-bold mb-1">Вы заблокированы</div>
-                    <div id="blockedNoticeText">Ваш аккаунт заблокирован администратором в локальном приложении <strong>FaceAccess.exe</strong>. Доступ к веб-порталу закрыт.</div>
+                    <div id="blockedNoticeText">Ваш аккаунт заблокирован администратором в локальном приложении <strong>Cerberus.exe</strong>. Доступ к веб-порталу закрыт.</div>
                 </div>
             </div>
         </div>
@@ -58,13 +58,13 @@
                 <i class="bi bi-hourglass-split fs-5 flex-shrink-0 mt-1"></i>
                 <div>
                     <div class="fw-bold mb-1">Аккаунт ещё не подтверждён</div>
-                    <div>Ваша заявка ожидает одобрения и назначения роли администратором в локальном приложении <strong>FaceAccess.exe</strong>.</div>
+                    <div>Ваша заявка ожидает одобрения и назначения роли администратором в локальном приложении <strong>Cerberus.exe</strong>.</div>
                 </div>
             </div>
         </div>
 
         <div class="alert alert-success small d-none" id="requestSuccessNotice">
-            Заявка отправлена! Администратор подтвердит ваш аккаунт и назначит роль в локальном приложении <strong>FaceAccess.exe</strong>.
+            Заявка отправлена! Администратор подтвердит ваш аккаунт и назначит роль в локальном приложении <strong>Cerberus.exe</strong>.
         </div>
 
         <!-- Форма входа (только для зарегистрированных и подтверждённых аккаунтов) -->
@@ -101,7 +101,7 @@
             </p>
         </form>
 
-        <!-- Форма заявки на доступ (подтверждается в FaceAccess.exe) -->
+        <!-- Форма заявки на доступ (подтверждается в Cerberus.exe) -->
         <form id="requestForm" class="d-none" novalidate>
             <div class="row g-2 mb-2">
                 <div class="col-6">
@@ -124,10 +124,7 @@
             <div class="mb-3">
                 <label for="reqRole" class="form-label small fw-semibold">Запрашиваемая роль</label>
                 <select class="form-select form-select-sm" id="reqRole">
-                    <option value="employee">Сотрудник (только свои опоздания)</option>
-                    <option value="staff">Персонал (только статус «вовремя / опоздал»)</option>
-                    <option value="security">Охранник (камеры и журнал проходов)</option>
-                    <option value="manager">Начальник (аналитика и отчёты)</option>
+                    <option value="">Роли ещё не созданы</option>
                 </select>
             </div>
             <button type="submit" class="btn btn-success w-100 mb-2 fw-semibold" id="btnReqSubmit">
@@ -137,7 +134,7 @@
 
         <div class="border-top pt-3 mt-2 text-center text-muted" style="font-size: 0.76rem;">
             <i class="bi bi-shield-check text-success me-1"></i>
-            Администрирование сервера, камер и подтверждение ролей выполняется <strong>локально в FaceAccess.exe</strong> (Control Plane, 152-ФЗ).
+            Администрирование сервера, камер и подтверждение ролей выполняется <strong>локально в Cerberus.exe</strong> (Control Plane, 152-ФЗ).
         </div>
     </div>
 
@@ -147,11 +144,31 @@
     <script src="js/api.js"></script>
     <script>
         (async function () {
-            const API = window.FaceAccessAPI;
+            const API = window.CerberusAPI;
             const blockedNotice = document.getElementById("blockedNotice");
             const blockedNoticeText = document.getElementById("blockedNoticeText");
             const pendingNotice = document.getElementById("pendingNotice");
             const reqSuccessNotice = document.getElementById("requestSuccessNotice");
+            try {
+                const roleRes = await fetch("/api/roles/public");
+                const roleData = await roleRes.json();
+                const sel = document.getElementById("reqRole");
+                if (sel) {
+                    sel.innerHTML = "";
+                    (roleData.roles || []).forEach(function (role) {
+                        const opt = document.createElement("option");
+                        opt.value = role.name;
+                        opt.textContent = role.label || role.name;
+                        sel.appendChild(opt);
+                    });
+                    if (!sel.options.length) {
+                        const opt = document.createElement("option");
+                        opt.value = "";
+                        opt.textContent = "Роли ещё не созданы";
+                        sel.appendChild(opt);
+                    }
+                }
+            } catch (_) {}
 
             function showBlockedBanner(customMsg) {
                 if (pendingNotice) pendingNotice.classList.add("d-none");
@@ -191,7 +208,7 @@
             } catch (_) {}
             if (kickReason === "blocked") {
                 API.setToken("");
-                showBlockedBanner("Ваш аккаунт заблокирован администратором в FaceAccess.exe. Сессия завершена, доступ к сайту закрыт.");
+                showBlockedBanner("Ваш аккаунт заблокирован администратором в Cerberus.exe. Сессия завершена, доступ к сайту закрыт.");
             } else if (kickReason === "pending") {
                 API.setToken("");
                 showPendingBanner();
@@ -233,7 +250,7 @@
             try {
                 await API.getAuthStatus();
             } catch (err) {
-                API.notify("Веб-сервер не отвечает. Включите веб-сервер в FaceAccess.exe или запустите start_web_portal.bat", "danger");
+                API.notify("Веб-сервер не отвечает. Включите веб-сервер в Cerberus.exe или запустите start_web_portal.bat", "danger");
             }
 
             loginForm.addEventListener("submit", async function (e) {
@@ -284,7 +301,7 @@
                     if (pendingNotice) pendingNotice.classList.add("d-none");
                     if (reqSuccessNotice) reqSuccessNotice.classList.remove("d-none");
                     reqForm.reset();
-                    API.notify("Заявка отправлена в FaceAccess.exe!", "success");
+                    API.notify("Заявка отправлена в Cerberus.exe!", "success");
                     switchMode("login");
                 } catch (err) {
                     API.notify(err.message || "Ошибка отправки заявки", "danger");

@@ -29,7 +29,7 @@
 #include <windows.h>
 #endif
 
-namespace faceaccess {
+namespace cerberus {
 
 namespace fs = std::filesystem;
 
@@ -102,7 +102,7 @@ inline bool save_app_config(const fs::path& ini_path, const AppConfig& cfg) {
     if (!out.is_open()) {
         return false;
     }
-    out << "# FaceAccess Desktop (C++17) configuration\n";
+    out << "# Cerberus Desktop (C++17) configuration\n";
     out << "theme=" << theme_to_string(cfg.theme) << "\n";
     out << "port=" << cfg.port << "\n";
     out << "camera_index=" << cfg.camera_index << "\n";
@@ -216,4 +216,4 @@ inline bool is_health_json_ok(const std::string& body) {
     return body.find("\"status\"") != std::string::npos && body.find("\"ok\"") != std::string::npos;
 }
 
-}  // namespace faceaccess
+}  // namespace cerberus

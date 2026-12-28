@@ -70,7 +70,7 @@ CLOUD_DB_PRESETS: List[Dict[str, str]] = [
         "free_tier": "Любой хостинг PostgreSQL по стандартной строке подключения",
         "region": "РФ / облако",
         "docs_url": "https://www.postgresql.org/",
-        "env_hint": "DATABASE_URL=postgresql://user:password@host:5432/faceaccess?sslmode=require",
+        "env_hint": "DATABASE_URL=postgresql://user:password@host:5432/cerberus?sslmode=require",
         "pip_package": "psycopg[binary]",
     },
     {
@@ -79,7 +79,7 @@ CLOUD_DB_PRESETS: List[Dict[str, str]] = [
         "free_tier": "Неограниченно локально, 0 настроек",
         "region": "Локальный диск сервера",
         "docs_url": "https://sqlite.org/",
-        "env_hint": "SQLITE_PATH=backend/data/faceaccess.db",
+        "env_hint": "SQLITE_PATH=backend/data/cerberus.db",
         "pip_package": "встроен в Python",
     },
 ]
@@ -732,7 +732,7 @@ def sync_snapshot_to_cloud(cfg: CloudDBConfig, snapshot: Dict[str, Any]) -> Dict
                 ydb_sa_key_file=cfg.ydb_sa_key_file,
             )
             driver = _connect_yandex_ydb(normalized_cfg)
-            table_path = f"{db.rstrip('/')}/faceaccess_snapshots"
+            table_path = f"{db.rstrip('/')}/cerberus_snapshots"
             with ydb_session_pool(driver) as pool:
                 def _ensure_table(session):
                     try:
@@ -754,7 +754,7 @@ def sync_snapshot_to_cloud(cfg: CloudDBConfig, snapshot: Dict[str, Any]) -> Dict
                         DECLARE $k AS Utf8;
                         DECLARE $ts AS Utf8;
                         DECLARE $payload AS Utf8;
-                        UPSERT INTO faceaccess_snapshots (snapshot_key, updated_at, payload_json)
+                        UPSERT INTO cerberus_snapshots (snapshot_key, updated_at, payload_json)
                         VALUES ($k, $ts, $payload);
                     """
                     prepared = session.prepare(query)
@@ -778,7 +778,7 @@ def sync_snapshot_to_cloud(cfg: CloudDBConfig, snapshot: Dict[str, Any]) -> Dict
             cur = conn.cursor()
             cur.execute(
                 """
-                CREATE TABLE IF NOT EXISTS faceaccess_snapshots (
+                CREATE TABLE IF NOT EXISTS cerberus_snapshots (
                     snapshot_key TEXT PRIMARY KEY,
                     updated_at TEXT NOT NULL,
                     payload_json TEXT NOT NULL
@@ -787,7 +787,7 @@ def sync_snapshot_to_cloud(cfg: CloudDBConfig, snapshot: Dict[str, Any]) -> Dict
             )
             cur.execute(
                 """
-                INSERT INTO faceaccess_snapshots (snapshot_key, updated_at, payload_json)
+                INSERT INTO cerberus_snapshots (snapshot_key, updated_at, payload_json)
                 VALUES (%s, %s, %s)
                 ON CONFLICT (snapshot_key)
                 DO UPDATE SET updated_at = EXCLUDED.updated_at, payload_json = EXCLUDED.payload_json;

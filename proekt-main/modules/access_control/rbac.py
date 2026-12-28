@@ -8,7 +8,7 @@
 - `employee` (Сотрудник)  — ТОЛЬКО свои проходы и опоздания + свой профиль (смена своего пароля).
 - `staff`    (Персонал / Уборщица) — ТОЛЬКО статус «Вовремя / Опоздал(а) сегодня» + свой профиль.
 
-Примечание: роль `admin` работает локально в C++ консоли администратора (`FaceAccess.exe`).
+Примечание: роль `admin` работает локально в C++ консоли администратора (`Cerberus.exe`).
 Если старый аккаунт имеет роль `admin` или `operator` при входе в веб-портал, его веб-права
 автоматически ограничиваются уровнем Data Plane (без инфраструктурных кнопок).
 """
@@ -27,105 +27,9 @@ class Role(str, Enum):
     ADMIN_LOCAL = "admin"
 
 
-ROLE_DEFINITIONS: Dict[str, Dict[str, object]] = {
-    "manager": {
-        "label": "Начальник",
-        "description": "Аналитика, сводный дашборд, расписание групп, отчёты и уведомления",
-        "landing": "index.html",
-        "pages": ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"],
-        "permissions": {
-            "dashboard:read",
-            "schedule:read",
-            "schedule:write",
-            "analytics:read",
-            "reports:read",
-            "reports:generate",
-            "attendance:read_all",
-            "attendance:export",
-            "people:read",
-            "notifications:read",
-            "profile:self",
-        },
-        "self_scoped": False,
-    },
-    "security": {
-        "label": "Охранник",
-        "description": "Камеры в реальном времени, журнал проходов, расписание и просмотр базы людей",
-        "landing": "camera.html",
-        "pages": ["camera", "attendance", "people", "schedule", "notifications", "profile"],
-        "permissions": {
-            "camera:view",
-            "camera:recognize",
-            "attendance:read_all",
-            "attendance:checkout",
-            "attendance:export",
-            "people:read",
-            "schedule:read",
-            "notifications:read",
-            "profile:self",
-        },
-        "self_scoped": False,
-    },
-    "employee": {
-        "label": "Сотрудник",
-        "description": "Только личная история проходов и опозданий",
-        "landing": "index.html",
-        "pages": ["dashboard", "attendance", "profile"],
-        "permissions": {
-            "dashboard:self",
-            "attendance:read_self",
-            "profile:self",
-        },
-        "self_scoped": True,
-    },
-    "staff": {
-        "label": "Персонал",
-        "description": "Минимальный экран: только статус «Вовремя / Опоздал(а)» сегодня",
-        "landing": "index.html",
-        "pages": ["dashboard", "profile"],
-        "permissions": {
-            "dashboard:self",
-            "attendance:read_self",
-            "profile:self",
-        },
-        "self_scoped": True,
-    },
-    # Совместимость со старыми записями admin/operator при работе на веб-портале (без админ-мутаций инфраструктуры!)
-    "admin": {
-        "label": "Руководитель (Веб-режим)",
-        "description": "Просмотр всех рабочих разделов на сайте; настройка сервера — только в FaceAccess.exe",
-        "landing": "index.html",
-        "pages": ["dashboard", "camera", "attendance", "people", "schedule", "analytics", "reports", "notifications", "profile"],
-        "permissions": {
-            "dashboard:read",
-            "camera:view",
-            "camera:recognize",
-            "attendance:read_all",
-            "attendance:checkout",
-            "attendance:export",
-            "people:read",
-            "schedule:read",
-            "schedule:write",
-            "analytics:read",
-            "reports:read",
-            "reports:generate",
-            "notifications:read",
-            "profile:self",
-            "roles:manage",
-        },
-        "self_scoped": False,
-    },
-}
+ROLE_DEFINITIONS: Dict[str, Dict[str, object]] = {}
 
-_LEGACY_ALIASES = {
-    "operator": "security",
-    "guard": "security",
-    "boss": "manager",
-    "chief": "manager",
-    "cleaner": "staff",
-    "worker": "employee",
-    "pending": "employee",
-}
+_LEGACY_ALIASES = {}
 
 
 def normalize_role(role: str) -> str:

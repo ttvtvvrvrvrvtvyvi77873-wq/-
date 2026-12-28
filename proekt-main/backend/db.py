@@ -1,10 +1,10 @@
 """
-Единый слой работы с базой данных FaceAccess v5.0 (`backend/db.py`).
+Единый слой работы с базой данных Cerberus v5.0 (`backend/db.py`).
 ====================================================================
 
-Общая база для Control Plane (локальное приложение `FaceAccess.exe`) и Data Plane (веб-портал):
+Общая база для Control Plane (локальное приложение `Cerberus.exe`) и Data Plane (веб-портал):
 1. `users`         — учётные записи веб-портала с RBAC-ролями (`manager`, `security`, `employee`, `staff`)
-                     и статусом подтверждения (`pending` -> подтверждается локально в `FaceAccess.exe`).
+                     и статусом подтверждения (`pending` -> подтверждается локально в `Cerberus.exe`).
 2. `sessions`      — токены веб-сессий.
 3. `people`        — база сотрудников/посетителей (с флагами присутствия `is_inside`, `last_action`).
 4. `attendance`    — журнал проходов (`Присутствует` / `Опоздал` / `Вышел` / `Зашёл` / `Ушёл`).
@@ -41,11 +41,6 @@ if str(_ROOT) not in sys.path:
 
 from modules.access_control import (
     AccountStatus,
-    ROLE_DEFINITIONS,
-    default_landing_page,
-    get_allowed_pages,
-    get_role_label,
-    get_role_permissions,
     normalize_role,
 )
 from modules.database.schedules import (
@@ -376,33 +371,34 @@ class Database:
                     ),
                 )
                 logger.info("Создан начальный руководитель из .env: %s", env_email.lower())
-            self._seed_rbac_tables(conn, now)
+            self._seed_permission_catalog(conn)
 
-    def _seed_rbac_tables(self, conn: sqlite3.Connection, now: str) -> None:
-        catalog = sorted({perm for spec in ROLE_DEFINITIONS.values() for perm in spec["permissions"]})
-        catalog.append("roles:manage")
-        for code in sorted(set(catalog)):
-            conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
-        for name, spec in ROLE_DEFINITIONS.items():
+    def _seed_permission_catalog(self, conn: sqlite3.Connection) -> None:
+        """Каталог функций. Готовых ролей нет — их создают и наполняют через API."""
+        catalog = {
+            "dashboard:read": "Общий дашборд",
+            "dashboard:self": "Только свой статус",
+            "schedule:read": "Чтение расписания",
+            "schedule:write": "Правка расписания",
+            "analytics:read": "Аналитика",
+            "reports:read": "Чтение отчётов",
+            "reports:generate": "Генерация отчётов",
+            "attendance:read_all": "Весь журнал проходов",
+            "attendance:read_self": "Только свои проходы",
+            "attendance:export": "Экспорт журнала",
+            "attendance:checkout": "Отметка выхода",
+            "people:read": "База людей",
+            "camera:view": "Просмотр камер",
+            "camera:recognize": "Распознавание с камеры",
+            "notifications:read": "Уведомления",
+            "profile:self": "Свой профиль",
+            "roles:manage": "Создание ролей и функций",
+        }
+        for code, label in catalog.items():
             conn.execute(
-                """
-                INSERT OR IGNORE INTO roles (name, label, description, landing, pages_json, self_scoped)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    name,
-                    str(spec["label"]),
-                    str(spec["description"]),
-                    str(spec["landing"]),
-                    json.dumps(list(spec["pages"]), ensure_ascii=False),
-                    1 if spec["self_scoped"] else 0,
-                ),
+                "INSERT INTO permissions (code, label) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET label = excluded.label",
+                (code, label),
             )
-            for perm in spec["permissions"]:
-                conn.execute(
-                    "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                    (name, perm),
-                )
 
     # ------------------------------------------------------------------
     # 1. Пользователи, заявки на доступ и RBAC
@@ -463,7 +459,7 @@ class Database:
         phone: str = "",
         linked_person_name: str = "",
     ) -> Dict[str, Any]:
-        """Создаёт заявку со статусом `pending` — вход откроется после одобрения в FaceAccess.exe."""
+        """Создаёт заявку со статусом `pending` — вход откроется после одобрения в Cerberus.exe."""
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
         return self.create_user(
             first_name=first_name,
@@ -540,7 +536,7 @@ class Database:
         """
         Проверяет Bearer-токен и возвращает `(user_or_none, reason)`:
         - `(user, 'ok')` — сессия активна и аккаунт одобрен.
-        - `(None, 'blocked')` — аккаунт заблокирован администратором в FaceAccess.exe.
+        - `(None, 'blocked')` — аккаунт заблокирован администратором в Cerberus.exe.
         - `(None, 'pending')` — аккаунт ожидает подтверждения.
         - `(None, 'invalid')` — токен отсутствует, истёк или удалён.
         """
@@ -629,13 +625,14 @@ class Database:
             "email": row["email"],
             "phone": row["phone"],
             "role": role,
-            "role_label": self.role_label(role) or get_role_label(role),
+            "role_label": self.role_label(role) or role,
             "account_status": row["account_status"],
             "requested_role": row["requested_role"],
             "linked_person_name": linked,
-            "allowed_pages": pages or get_allowed_pages(role),
-            "permissions": dynamic or get_role_permissions(role),
-            "landing_page": self.landing_for_role(role) or default_landing_page(role),
+            "allowed_pages": pages or ["profile"],
+            "permissions": dynamic,
+            "self_scoped": self.role_is_self_scoped(role),
+            "landing_page": self.landing_for_role(role) or "index.html",
             "created_at": row["created_at"],
         }
 
@@ -748,6 +745,11 @@ class Database:
             row = conn.execute("SELECT label FROM roles WHERE name = ?", (str(role_name),)).fetchone()
             return str(row["label"]) if row else ""
 
+    def role_is_self_scoped(self, role_name: str) -> bool:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT self_scoped FROM roles WHERE name = ?", (str(role_name),)).fetchone()
+            return bool(row["self_scoped"]) if row else False
+
     def landing_for_role(self, role_name: str) -> str:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT landing FROM roles WHERE name = ?", (str(role_name),)).fetchone()
@@ -801,7 +803,7 @@ class Database:
 
     def delete_role(self, name: str) -> bool:
         clean = str(name or "").strip().lower()
-        if clean in {"admin", "manager", "security", "employee", "staff"}:
+        if not clean:
             return False
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM roles WHERE name = ?", (clean,))

@@ -5,7 +5,7 @@
  * Принцип наименьших привилегий (Data Plane):
  * - Рендерит ТОЛЬКО те разделы меню, которые разрешены роли текущего сотрудника!
  * - Административная вкладка «Настройки сервера» физически отсутствует в меню сайта,
- *   поскольку управление сервером, камерами и ключами происходит локально в FaceAccess.exe.
+ *   поскольку управление сервером, камерами и ключами происходит локально в Cerberus.exe.
  */
 (function (global) {
   "use strict";
@@ -87,13 +87,7 @@
         a.appendChild(icon);
 
         const span = document.createElement("span");
-        if (role === "staff" && item.staffLabel) {
-          span.textContent = item.staffLabel;
-        } else if (role === "employee" && item.employeeLabel) {
-          span.textContent = item.employeeLabel;
-        } else {
-          span.textContent = item.label;
-        }
+        span.textContent = item.label;
         a.appendChild(span);
         nav.appendChild(a);
       });
@@ -103,15 +97,15 @@
       const footer = document.createElement("div");
       footer.className = "sidebar-footer";
       footer.innerHTML =
-        '<div class="d-flex align-items-center gap-2 mb-2"><i class="bi bi-lock-fill text-success"></i><span>Управление сервером — только в <strong>FaceAccess.exe</strong></span></div>' +
+        '<div class="d-flex align-items-center gap-2 mb-2"><i class="bi bi-lock-fill text-success"></i><span>Управление сервером — только в <strong>Cerberus.exe</strong></span></div>' +
         '<button type="button" class="btn btn-outline-light btn-sm w-100" id="btnSidebarLogout"><i class="bi bi-box-arrow-left me-1"></i>Выйти</button>';
       sidebar.appendChild(footer);
 
       const logoutBtn = footer.querySelector("#btnSidebarLogout");
       if (logoutBtn) {
         logoutBtn.addEventListener("click", async function () {
-          if (global.FaceAccessAPI && global.FaceAccessAPI.logout) {
-            await global.FaceAccessAPI.logout();
+          if (global.CerberusAPI && global.CerberusAPI.logout) {
+            await global.CerberusAPI.logout();
           }
           global.location.href = "login.html";
         });
@@ -169,7 +163,7 @@
     }
   }
 
-  global.FaceAccessNav = {
+  global.CerberusNav = {
     render: renderNavigation,
     getCachedUser: getCachedUser,
   };

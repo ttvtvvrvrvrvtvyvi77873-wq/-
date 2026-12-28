@@ -9,7 +9,7 @@
 #include "theme.hpp"
 
 int main() {
-    using namespace faceaccess;
+    using namespace cerberus;
     namespace fs = std::filesystem;
 
     // 1. Тест тем (светлая/тёмная) и новых цветов палитры v4.1
@@ -33,13 +33,13 @@ int main() {
     assert(build_app_url(8080, "people.html", ThemeMode::Light) ==
            "http://127.0.0.1:8080/people.html?theme=light");
 
-    // 2. Тест сохранения/загрузки faceaccess_app.ini (включая camera_index и threshold_pct)
-    const fs::path tmp_dir = fs::temp_directory_path() / "faceaccess_cpp_test_dir";
+    // 2. Тест сохранения/загрузки cerberus_app.ini (включая camera_index и threshold_pct)
+    const fs::path tmp_dir = fs::temp_directory_path() / "cerberus_cpp_test_dir";
     fs::remove_all(tmp_dir);
     fs::create_directories(tmp_dir / "cpp_app" / "build");
     fs::create_directories(tmp_dir / "cpp_app" / "scripts");
 
-    const fs::path ini = tmp_dir / "faceaccess_app.ini";
+    const fs::path ini = tmp_dir / "cerberus_app.ini";
     AppConfig cfg;
     cfg.theme = ThemeMode::Light;
     cfg.port = 5055;
@@ -70,7 +70,7 @@ int main() {
     assert(is_windows_store_stub("C:\\Windows\\py.exe") == false);
 
     // 5. Тест проверки ответа /api/health
-    assert(is_health_json_ok("{\"status\": \"ok\", \"service\": \"FaceAccess\"}") == true);
+    assert(is_health_json_ok("{\"status\": \"ok\", \"service\": \"Cerberus\"}") == true);
     assert(is_health_json_ok("{\"status\": \"error\"}") == false);
 
     // 6. Тест встроенного JSON-парсера json_mini.hpp (обмен командами с ml_worker.py)
@@ -132,6 +132,6 @@ int main() {
     assert(json_get_string(vault_data, "FACECORE_AES_KEY") == "••••abcd");
 
     fs::remove_all(tmp_dir);
-    std::cout << "OK: all FaceAccess C++17 v5.0 Control Plane, JSON & HiDPI unit tests passed!\n";
+    std::cout << "OK: all Cerberus C++17 v5.0 Control Plane, JSON & HiDPI unit tests passed!\n";
     return 0;
 }

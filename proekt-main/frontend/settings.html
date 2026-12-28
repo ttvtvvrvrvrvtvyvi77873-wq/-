@@ -22,7 +22,21 @@
             <header class="topbar" id="topbar"></header>
 
             <div class="page-content">
-                <div class="card border-primary shadow-sm mx-auto" style="max-width: 780px;">
+                <div class="card border-primary shadow-sm mx-auto mt-4" style="max-width: 780px;" id="rolesCard">
+                    <div class="card-body p-4">
+                        <h2 class="h5 mb-3">Роли и функции</h2>
+                        <p class="small text-muted">Фиксированных ролей нет. Создайте роль и отметьте, какие функции ей доступны.</p>
+                        <div id="rolesList" class="mb-3 small"></div>
+                        <div class="row g-2">
+                            <div class="col-md-4"><input id="roleName" class="form-control form-control-sm" placeholder="код роли"></div>
+                            <div class="col-md-4"><input id="roleLabel" class="form-control form-control-sm" placeholder="название"></div>
+                            <div class="col-md-4"><input id="roleLanding" class="form-control form-control-sm" placeholder="index.html" value="index.html"></div>
+                        </div>
+                        <div id="permBox" class="d-flex flex-wrap gap-2 my-3"></div>
+                        <label class="form-check small"><input id="roleSelf" class="form-check-input" type="checkbox"> Только свои записи</label>
+                        <button type="button" class="btn btn-primary btn-sm" id="roleSave">Сохранить роль</button>
+                    </div>
+                </div>
                     <div class="card-body p-4 p-md-5">
                         <div class="d-flex align-items-center gap-3 mb-4">
                             <div class="stat-icon bg-primary bg-opacity-10 text-primary" style="width:56px;height:56px;font-size:1.6rem;">
@@ -45,7 +59,7 @@
                                 <div class="p-3 rounded-3 border bg-body-tertiary h-100">
                                     <div class="text-muted small mb-1"><i class="bi bi-database-fill me-1 text-primary"></i>Активная база данных</div>
                                     <div class="fw-semibold" id="settingsDbName">Загрузка...</div>
-                                    <div class="small text-muted mt-1" id="settingsDbDetail">Управление базой данных — в FaceAccess.exe</div>
+                                    <div class="small text-muted mt-1" id="settingsDbDetail">Управление базой данных — в Cerberus.exe</div>
                                 </div>
                             </div>
                             <div class="col-md-6">
@@ -59,13 +73,13 @@
                                 <div class="p-3 rounded-3 border bg-body-tertiary">
                                     <div class="text-muted small mb-1"><i class="bi bi-clock-history me-1 text-primary"></i>Автоудаление старых данных из БД</div>
                                     <div class="fw-semibold" id="settingsRetentionValue">Загрузка...</div>
-                                    <div class="small text-muted mt-1" id="settingsRetentionDetail">Настраивается в файле <code>faceaccess_settings.json</code> (по умолчанию 7 дней)</div>
+                                    <div class="small text-muted mt-1" id="settingsRetentionDetail">Настраивается в файле <code>cerberus_settings.json</code> (по умолчанию 7 дней)</div>
                                 </div>
                             </div>
                         </div>
 
                         <div class="alert alert-light border mb-4">
-                            <div class="fw-semibold mb-2"><i class="bi bi-pc-display me-2 text-primary"></i>Все административные операции выполняются локально в <code>FaceAccess.exe</code>:</div>
+                            <div class="fw-semibold mb-2"><i class="bi bi-pc-display me-2 text-primary"></i>Все административные операции выполняются локально в <code>Cerberus.exe</code>:</div>
                             <ul class="mb-0 small">
                                 <li>Выбор режима сайта («Только локально» или «Для всех в сети» — автономный доступ для сотрудников)</li>
                                 <li>Подтверждение заявок сотрудников и назначение ролей (Начальник / Охранник / Сотрудник / Персонал)</li>
@@ -96,5 +110,55 @@
     <script src="js/main.js"></script>
     <script src="js/api.js"></script>
     <script src="js/live-app.js"></script>
+    <script>
+        (async function () {
+            const API = window.CerberusAPI;
+            const box = document.getElementById("permBox");
+            const list = document.getElementById("rolesList");
+            if (!API || !box) return;
+            let perms = [];
+            try {
+                perms = (await API.listPermissions()).permissions || [];
+                const roles = (await API.listRoles()).roles || [];
+                list.textContent = roles.length
+                    ? roles.map(function (r) { return r.label + " (" + r.name + "): " + r.permissions.join(", "); }).join(" | ")
+                    : "Ролей пока нет.";
+            } catch (err) {
+                list.textContent = err.message || "Нет права roles:manage";
+            }
+            perms.forEach(function (perm) {
+                const label = document.createElement("label");
+                label.className = "form-check small me-2";
+                label.innerHTML = '<input class="form-check-input perm" type="checkbox" value="' + perm.code + '"> ' + (perm.label || perm.code);
+                box.appendChild(label);
+            });
+            document.getElementById("roleSave").addEventListener("click", async function () {
+                const selected = Array.from(document.querySelectorAll(".perm:checked")).map(function (el) { return el.value; });
+                const pages = [];
+                if (selected.some(function (c) { return c.indexOf("dashboard") === 0; })) pages.push("dashboard");
+                if (selected.some(function (c) { return c.indexOf("camera") === 0; })) pages.push("camera");
+                if (selected.some(function (c) { return c.indexOf("attendance") === 0; })) pages.push("attendance");
+                if (selected.indexOf("people:read") >= 0) pages.push("people");
+                if (selected.some(function (c) { return c.indexOf("schedule") === 0; })) pages.push("schedule");
+                if (selected.indexOf("analytics:read") >= 0) pages.push("analytics");
+                if (selected.some(function (c) { return c.indexOf("reports") === 0; })) pages.push("reports");
+                if (selected.indexOf("notifications:read") >= 0) pages.push("notifications");
+                pages.push("profile");
+                try {
+                    await API.saveRole({
+                        name: document.getElementById("roleName").value.trim(),
+                        label: document.getElementById("roleLabel").value.trim(),
+                        landing: document.getElementById("roleLanding").value.trim() || "index.html",
+                        pages: pages,
+                        permissions: selected,
+                        self_scoped: document.getElementById("roleSelf").checked
+                    });
+                    location.reload();
+                } catch (err) {
+                    alert(err.message || "Не сохранилось");
+                }
+            });
+        })();
+    </script>
 </body>
 </html>

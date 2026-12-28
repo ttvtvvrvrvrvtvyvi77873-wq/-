@@ -4,7 +4,7 @@
 (function (global) {
   "use strict";
 
-  global.FaceAccessUtils = {
+  global.CerberusUtils = {
     formatDateRu: function (iso) {
       if (!iso) return "—";
       const parts = String(iso).slice(0, 10).split("-");

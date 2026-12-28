@@ -3,7 +3,7 @@
  * ===================================================================================================
  *
  * Зачем нужен:
- * `FaceAccess.exe` общается с `cpp_app/scripts/ml_worker.py` по трубе (stdin/stdout) простыми
+ * `Cerberus.exe` общается с `cpp_app/scripts/ml_worker.py` по трубе (stdin/stdout) простыми
  * JSON-строками. Этот компактный заголовок позволяет безопасно экранировать строки и разбирать
  * плоские JSON-объекты и массивы объектов (`items: [...]`) без подключения сторонних библиотек.
  */
@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-namespace faceaccess {
+namespace cerberus {
 
 inline std::string json_escape(const std::string& s) {
     std::string out;
@@ -209,4 +209,4 @@ inline std::vector<std::string> json_get_object_array(const std::string& obj, co
     return result;
 }
 
-}  // namespace faceaccess
+}  // namespace cerberus
