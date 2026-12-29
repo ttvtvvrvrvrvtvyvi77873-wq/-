@@ -400,39 +400,26 @@ class Database:
                 (code, label),
             )
 
-        # Миграционные шаблоны для существующих пользователей. После первого запуска
-        # это обычные записи БД: администратор может изменить или удалить их.
-        legacy_roles = {
-            "manager": ("Начальник", "Полный рабочий доступ и управление ролями",
-                ["dashboard:read", "schedule:read", "schedule:write", "analytics:read",
-                 "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
-                 "people:read", "notifications:read", "profile:self", "roles:manage"],
-                ["dashboard", "schedule", "analytics", "reports", "attendance", "people", "notifications", "profile"], False),
-            "security": ("Охранник", "Камеры и контроль проходов",
-                ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout",
-                 "people:read", "notifications:read", "profile:self"],
-                ["camera", "attendance", "people", "notifications", "profile"], False),
-            "employee": ("Сотрудник", "Личные данные и история проходов",
-                ["dashboard:self", "attendance:read_self", "profile:self"],
-                ["dashboard", "attendance", "profile"], True),
-            "staff": ("Персонал", "Личный статус и профиль",
-                ["dashboard:self", "attendance:read_self", "profile:self"],
-                ["dashboard", "attendance", "profile"], True),
-        }
-        for name, (label, description, permissions, pages, self_scoped) in legacy_roles.items():
-            # Начальные роли создаются только один раз. Не восстанавливаем удалённые
-            # администратором разрешения при каждом следующем запуске приложения.
-            exists = conn.execute("SELECT 1 FROM roles WHERE name = ?", (name,)).fetchone()
-            if exists:
-                continue
+        # Единственная системная роль нужна для первичной настройки. Остальные роли
+        # создаёт администратор через конструктор; старые записи не удаляем, чтобы
+        # сохранить назначения пользователей при обновлении существующей БД.
+        manager_permissions = [
+            "dashboard:read", "schedule:read", "schedule:write", "analytics:read",
+            "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
+            "people:read", "notifications:read", "profile:self", "roles:manage",
+        ]
+        exists = conn.execute("SELECT 1 FROM roles WHERE name = 'manager'").fetchone()
+        if not exists:
             conn.execute(
                 "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
-                (name, label, description, "index.html", json.dumps(pages, ensure_ascii=False), int(self_scoped)),
+                ("manager", "Администратор", "Системная роль первоначальной настройки",
+                 "index.html", json.dumps(["dashboard", "schedule", "analytics", "reports", "attendance",
+                 "people", "notifications", "profile"], ensure_ascii=False), 0),
             )
-            for code in permissions:
+            for code in manager_permissions:
                 conn.execute(
                     "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                    (name, code),
+                    ("manager", code),
                 )
 
     # ------------------------------------------------------------------
@@ -808,11 +795,22 @@ class Database:
         clean = str(name or "").strip().lower()
         if not clean:
             raise ValueError("Имя роли пустое")
-        if not all(ch.isalnum() or ch in "_-" for ch in clean):
+        if not clean.isascii() or not all(ch.isalnum() or ch in "_-" for ch in clean):
             raise ValueError("Код роли может содержать только латинские буквы, цифры, _ и -")
-        if clean == "manager" and permissions is not None and "roles:manage" not in set(permissions):
-            raise ValueError("Нельзя лишить базовую роль администратора права roles:manage")
+        clean_label = str(label or "").strip()
+        if not clean_label:
+            raise ValueError("Укажите отображаемое название роли.")
+        if len(clean_label) > 80:
+            raise ValueError("Название роли слишком длинное (макс. 80 символов).")
+        normalized_permissions = list(dict.fromkeys(str(code).strip() for code in (permissions or []) if str(code).strip()))
+        if clean == "manager" and permissions is not None and "roles:manage" not in normalized_permissions:
+            raise ValueError("Нельзя лишить системную роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
+            if permissions is not None:
+                allowed = {str(row["code"]) for row in conn.execute("SELECT code FROM permissions").fetchall()}
+                unknown = sorted(set(normalized_permissions) - allowed)
+                if unknown:
+                    raise ValueError("Неизвестные разрешения: " + ", ".join(unknown))
             conn.execute(
                 """
                 INSERT INTO roles (name, label, description, landing, pages_json, self_scoped)
@@ -826,7 +824,7 @@ class Database:
                 """,
                 (
                     clean,
-                    label.strip() or clean,
+                    clean_label,
                     description.strip(),
                     landing.strip() or "index.html",
                     json.dumps(list(pages or []), ensure_ascii=False),
@@ -834,10 +832,8 @@ class Database:
                 ),
             )
             if permissions is not None:
-                for code in permissions:
-                    conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
                 conn.execute("DELETE FROM role_permissions WHERE role_name = ?", (clean,))
-                for code in permissions:
+                for code in normalized_permissions:
                     conn.execute(
                         "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
                         (clean, code),
