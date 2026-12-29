@@ -1318,19 +1318,6 @@ class Database:
         """Персональная сводка для ролей `employee` (свои опоздания) и `staff` (опоздала/не опоздала)."""
         today = today_str or date.today().isoformat()
         rows = self.list_attendance(exact_person_name=person_name, limit=90)
-        today_rec = next((r for r in rows if r["date"] == today), None)
-        if today_rec is None:
-            today_status = "Не отмечен(а)"
-            is_late_today = False
-            check_in_today = "—"
-            check_out_today = "—"
-        else:
-            is_late_today = today_rec["status"] == "Опоздал"
-            today_status = "Опоздал(а)" if is_late_today else "Вовремя"
-            check_in_today = today_rec["check_in"]
-            check_out_today = today_rec["check_out"]
-
-        late_rows = [r for r in rows if r["status"] == "Опоздал"]
         person = self.get_person_by_name(person_name)
         p_group = person["group_name"] if person else ""
         linked_role = ""
@@ -1341,6 +1328,36 @@ class Database:
             ).fetchone()
             if urow:
                 linked_role = str(urow["role"] or "")
+
+        schedule_cache: Dict[str, Dict[str, Any]] = {}
+
+        def _row_is_late(row: Dict[str, Any]) -> bool:
+            # Статус прохода может стать «Вышел» после checkout, но это не должно
+            # стирать факт опоздания. Пересчитываем его по времени входа и расписанию.
+            group = str(row.get("group") or p_group or "")
+            if group not in schedule_cache:
+                schedule_cache[group] = self.get_schedule_for_group(group, user_role=linked_role)
+            try:
+                event_dt = datetime.strptime(
+                    f"{row['date']} {row['check_in']}", "%Y-%m-%d %H:%M"
+                )
+                return bool(evaluate_arrival_against_schedule(schedule_cache[group], event_dt)["is_late"])
+            except (KeyError, TypeError, ValueError):
+                return row.get("status") == "Опоздал"
+
+        today_rec = next((r for r in rows if r["date"] == today), None)
+        if today_rec is None:
+            today_status = "Не отмечен(а)"
+            is_late_today = False
+            check_in_today = "—"
+            check_out_today = "—"
+        else:
+            is_late_today = _row_is_late(today_rec)
+            today_status = "Опоздал(а)" if is_late_today else "Вовремя"
+            check_in_today = today_rec["check_in"]
+            check_out_today = today_rec["check_out"]
+
+        late_rows = [r for r in rows if _row_is_late(r)]
         sched = self.get_schedule_for_group(p_group, user_role=linked_role)
         try:
             ref_dt = datetime.strptime(today, "%Y-%m-%d")
