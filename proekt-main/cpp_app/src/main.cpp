@@ -247,6 +247,7 @@ struct AppState {
     std::vector<PersonItem> people;
     std::vector<JournalItem> journal;
     std::vector<AccountItem> accounts;
+    std::string roles_summary;
     std::vector<CameraItem> cameras;
     std::vector<AuditItem> audit;
     VaultInfo vault;
@@ -1519,12 +1520,13 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
 
     draw_text(g, L"Пользователи и конструктор динамических ролей", {shell.X + 22, shell.Y + 14, 520, 24}, 16.5f, gp_color(st->pal.text_primary), true);
     draw_text(g, L"Создавайте роли, задавайте права и назначайте их пользователям без фиксированного списка.", {shell.X + 22, shell.Y + 38, shell.Width - 160, 18}, 12.0f, gp_color(st->pal.text_muted));
+    draw_text(g, utf8_to_wide("Роли: " + (st->roles_summary.empty() ? std::string("загрузка каталога...") : st->roles_summary)), {shell.X + 22, shell.Y + 56, shell.Width - 44, 18}, 10.5f, gp_color(st->pal.tag_blue));
     draw_button(g, st, {shell.X + shell.Width - 390, shell.Y + 16, 132, 32}, L"+ Создать роль", "create_role", 0, true);
     draw_button(g, st, {shell.X + shell.Width - 250, shell.Y + 16, 118, 32}, L"Удалить роль", "delete_role_prompt", 0, false, true);
     draw_button(g, st, {shell.X + shell.Width - 124, shell.Y + 16, 102, 32}, L"Обновить", "refresh_accounts", 0);
 
-    const float list_top = shell.Y + 68;
-    const float list_h = shell.Height - 82;
+    const float list_top = shell.Y + 84;
+    const float list_h = shell.Height - 98;
 
     if (st->accounts.empty()) {
         const Gdiplus::RectF empty_r{shell.X + 22, list_top + 12, shell.Width - 44, 120};
@@ -1984,6 +1986,14 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             j.camera_id = json_get_string(obj, "camera_id", "Камера #0");
             j.photo_path = json_get_string(obj, "photo_path");
             st->journal.push_back(std::move(j));
+        }
+    } else if (ev == "roles_list") {
+        st->roles_summary.clear();
+        for (const auto& obj : json_get_object_array(json_line, "items")) {
+            const std::string name = json_get_string(obj, "name");
+            const std::string label = json_get_string(obj, "label", name);
+            if (!st->roles_summary.empty()) st->roles_summary += " · ";
+            st->roles_summary += name + " — " + label;
         }
     } else if (ev == "accounts_list") {
         st->accounts.clear();
