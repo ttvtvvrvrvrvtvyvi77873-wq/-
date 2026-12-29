@@ -149,11 +149,11 @@ def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResul
             )
         if DeepFace is None:
             return EmotionResult(
-                dominant_emotion="neutral",
-                scores={"neutral": 1.0},
+                dominant_emotion="unknown",
+                scores={},
                 camera_id=camera_id,
                 available=False,
-                error="DeepFace не установлен",
+                error="Модуль анализа эмоций не установлен. Установите опциональную зависимость из requirements-emotion.txt.",
             )
 
         crop = _crop_face_region(bgr, det.faces[0])
@@ -176,7 +176,7 @@ def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResul
     except Exception as exc:
         logger.warning("analyze_emotion[%s] fallback: %s", camera_id, exc)
         return EmotionResult(
-            dominant_emotion="neutral",
+            dominant_emotion="unknown",
             camera_id=camera_id,
             available=False,
             error=str(exc),
