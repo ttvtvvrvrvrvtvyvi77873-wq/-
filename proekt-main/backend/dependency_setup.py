@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from importlib.metadata import PackageNotFoundError, version
 import os
 import subprocess
 import sys
@@ -14,6 +15,18 @@ REQUIRED_PACKAGES = (
     "tf-keras==2.16.0",
 )
 REQUIRED_MODULES = ("deepface", "tensorflow", "tf_keras")
+REQUIRED_DISTRIBUTIONS = {
+    "deepface": "0.0.93",
+    "tensorflow": "2.16.2",
+    "tf-keras": "2.16.0",
+}
+
+
+def _installed_version(distribution: str) -> Optional[str]:
+    try:
+        return version(distribution)
+    except PackageNotFoundError:
+        return None
 
 
 def ensure_required_ml_dependencies(
@@ -26,7 +39,11 @@ def ensure_required_ml_dependencies(
             f"{sys.version_info.major}.{sys.version_info.minor}."
         )
 
-    missing = [name for name in REQUIRED_MODULES if importlib.util.find_spec(name) is None]
+    missing = [
+        distribution
+        for distribution, expected in REQUIRED_DISTRIBUTIONS.items()
+        if _installed_version(distribution) != expected
+    ]
     if not missing:
         return
 
@@ -65,11 +82,19 @@ def ensure_required_ml_dependencies(
 
     importlib.invalidate_caches()
     missing_after = [
+        f"{name}=={expected} (установлено: {_installed_version(name) or 'нет'})"
+        for name, expected in REQUIRED_DISTRIBUTIONS.items()
+        if _installed_version(name) != expected
+    ]
+    missing_modules = [
         name for name in REQUIRED_MODULES
         if importlib.util.find_spec(name) is None
     ]
-    if missing_after:
-        raise RuntimeError("После установки отсутствуют модули: " + ", ".join(missing_after))
+    if missing_after or missing_modules:
+        raise RuntimeError(
+            "После установки не прошла проверка: "
+            + ", ".join(missing_after + missing_modules)
+        )
 
     if log_callback:
         log_callback("DeepFace/TensorFlow установлены и готовы к запуску.")
