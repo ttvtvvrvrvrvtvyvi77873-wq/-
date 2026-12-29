@@ -14,19 +14,7 @@
     <link href="css/animations.css" rel="stylesheet">
     <link href="css/matrix.css" rel="stylesheet">
 </head>
-<body class="login-page" data-page="login">
-    <button
-        type="button"
-        id="loginThemeToggle"
-        class="btn btn-outline-secondary btn-sm position-fixed top-0 end-0 m-3 d-inline-flex align-items-center gap-2 shadow-sm"
-        style="z-index: 1050;"
-        aria-label="Переключить светлую или тёмную тему"
-    >
-        <i class="bi bi-moon-stars-fill" id="loginThemeIcon"></i>
-        <span id="loginThemeLabel">Тёмная тема</span>
-    </button>
-
-    <div class="login-card card shadow-lg p-4">
+<body class="login-page" data-page="login"><div class="login-card card shadow-lg p-4">
         <div class="text-center mb-3">
             <div class="logo-badge mx-auto mb-3" style="width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; background: var(--brand); color: #fff; font-size: 1.7rem;">
                 <i class="bi bi-shield-lock-fill"></i>
@@ -184,7 +172,7 @@
             }
 
             function applyLoginTheme(mode) {
-                const normalized = mode === "dark" ? "dark" : "light";
+                const normalized = "dark";
                 document.documentElement.setAttribute("data-bs-theme", normalized);
                 document.documentElement.setAttribute("data-theme", normalized);
                 try {
@@ -199,7 +187,7 @@
 
             const params = new URLSearchParams(window.location.search);
             const urlTheme = params.get("theme");
-            applyLoginTheme(urlTheme || localStorage.getItem("fa-theme") || "light");
+            applyLoginTheme("dark");
 
             // Показываем баннер «Вы заблокированы», если пользователя выкинуло из сессии после блокировки
             let kickReason = params.get("reason") || "";
@@ -213,14 +201,7 @@
             } else if (kickReason === "pending") {
                 API.setToken("");
                 showPendingBanner();
-            }
-
-            document.getElementById("loginThemeToggle").addEventListener("click", function () {
-                const cur = document.documentElement.getAttribute("data-bs-theme") === "dark" ? "dark" : "light";
-                applyLoginTheme(cur === "dark" ? "light" : "dark");
-            });
-
-            document.getElementById("togglePassword").addEventListener("click", function () {
+            }document.getElementById("togglePassword").addEventListener("click", function () {
                 const pw = document.getElementById("password");
                 const icon = this.querySelector("i");
                 pw.type = pw.type === "password" ? "text" : "password";
