@@ -40,6 +40,7 @@ for candidate in (REPO_ROOT, REPO_ROOT / "face_recognition_module", REPO_ROOT / 
         sys.path.insert(0, str(candidate))
 
 from backend.config import get_config, load_dotenv_file
+from backend.dependency_setup import ensure_required_ml_dependencies
 from backend.db import Database
 from modules.cameras import CameraRegistry
 from modules.database import (
@@ -1208,6 +1209,14 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stdin, "reconfigure"):
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+
+    emit_log("Проверка обязательных ML-зависимостей DeepFace/TensorFlow...")
+    try:
+        ensure_required_ml_dependencies(log_callback=emit_log)
+    except Exception as exc:
+        emit_log(f"[Критическая ошибка] Не удалось подготовить ML-зависимости: {exc}")
+        emit({"event": "fatal", "message": "DeepFace/TensorFlow не установлены"})
+        return
 
     cfg = get_config()
     shared_db = Database(cfg.sqlite_path)
