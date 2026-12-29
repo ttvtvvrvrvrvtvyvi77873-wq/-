@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import queue
 import sys
 import threading
@@ -172,6 +173,7 @@ class CerberusDesktopApp:
         self._latest_result: Optional[Dict[str, Any]] = None
         self._event_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue()
         self._last_seen_by_name: Dict[str, float] = {}
+        self._emotion_cache: Dict[Tuple[str, str], Tuple[float, str]] = {}
         self._presence_last_seen: Dict[str, float] = {}
         self._present_names: set[str] = set()
         self._speech_queue: "queue.Queue[Optional[str]]" = queue.Queue()
@@ -587,9 +589,24 @@ class CerberusDesktopApp:
                     latency_ms = (time.perf_counter() - t0) * 1000.0
 
                     emotion_str = ""
-                    if res.status in {"matched", "unknown"} and self.var_with_emotion.get():
-                        emo = self._ml_analyze_emotion(frame, camera_id=f"cam-{cam_idx}")
-                        emotion_str = emo.dominant_emotion if emo else ""
+                    if res.status == "matched" and res.box is not None and self.var_with_emotion.get():
+                        x, y, w, h = res.box.to_tuple()
+                        crop = frame[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]
+                        crop_hash = hashlib.sha256(crop.tobytes()).hexdigest() if crop.size else ""
+                        cache_key = (f"cam-{cam_idx}", crop_hash or str(res.name))
+                        cached = self._emotion_cache.get(cache_key)
+                        now_emotion = time.monotonic()
+                        if cached and now_emotion - cached[0] < 2.0:
+                            emotion_str = cached[1]
+                        else:
+                            emo = self._ml_analyze_emotion(
+                                frame, camera_id=f"cam-{cam_idx}", face_box=res.box
+                            )
+                            emotion_str = emo.dominant_emotion if emo and emo.available else ""
+                            self._emotion_cache[cache_key] = (now_emotion, emotion_str)
+                        if len(self._emotion_cache) > 128:
+                            oldest = min(self._emotion_cache, key=lambda key: self._emotion_cache[key][0])
+                            self._emotion_cache.pop(oldest, None)
                     live_note = ""
                     if res.status in {"matched", "unknown"} and self.var_with_liveness.get():
                         lv = self._ml_liveness_check(frame, camera_id=f"cam-{cam_idx}")
@@ -828,7 +845,10 @@ class CerberusDesktopApp:
 
 
 def launch_desktop_gui() -> None:
-    """Точка входа для запуска настольного окна (`python desktop_app.py` или `python run.py --gui`)."""
+    """Точка входа: проверяет и при необходимости устанавливает ML-зависимости."""
+    from backend.dependency_setup import ensure_required_ml_dependencies
+
+    ensure_required_ml_dependencies(log_callback=print)
     app = CerberusDesktopApp()
     app.run()
 
