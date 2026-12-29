@@ -9,6 +9,7 @@ from .plane_guard import (
     assert_account_can_login,
     is_control_plane_only_operation,
 )
+# Совместимость импортов; фактические роли и права загружаются из БД.
 from .rbac import (
     ROLE_DEFINITIONS,
     Role,
