@@ -463,19 +463,20 @@ class Database:
                 ["dashboard", "profile"], "index.html", True,
             ),
         }
-        for name, (label, description, permissions, pages, landing, self_scoped) in starter_roles.items():
-            exists = conn.execute("SELECT 1 FROM roles WHERE name = ?", (name,)).fetchone()
-            if exists:
-                continue
-            conn.execute(
-                "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
-                (name, label, description, landing, json.dumps(pages, ensure_ascii=False), int(self_scoped)),
-            )
-            for code in permissions:
+        # Наличие защищённой bootstrap-роли означает, что это уже не первичная
+        # установка. Не восстанавливаем удалённые администратором starter-роли.
+        fresh_install = conn.execute("SELECT 1 FROM roles WHERE name = 'manager'").fetchone() is None
+        if fresh_install:
+            for name, (label, description, permissions, pages, landing, self_scoped) in starter_roles.items():
                 conn.execute(
-                    "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                    (name, code),
+                    "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
+                    (name, label, description, landing, json.dumps(pages, ensure_ascii=False), int(self_scoped)),
                 )
+                for code in permissions:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
+                        (name, code),
+                    )
 
     # ------------------------------------------------------------------
     # 1. Пользователи, заявки на доступ и RBAC
