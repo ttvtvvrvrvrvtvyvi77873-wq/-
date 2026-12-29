@@ -542,7 +542,7 @@ def create_app(
                         ),
                         401,
                     )
-                if permission and permission not in set(user.get("permissions") or []) and not can_perform_action(user["role"], permission):
+                if permission and permission not in set(user.get("permissions") or []):
                     return (
                         jsonify(
                             {
@@ -1431,8 +1431,11 @@ def create_app(
     @app.delete("/api/roles/<string:role_name>")
     @require_auth(permission="roles:manage")
     def api_roles_delete(role_name: str):
-        if not database.delete_role(role_name):
-            return jsonify({"error": "Роль не удалена (нет такой или это системная роль)"}), 400
+        try:
+            if not database.delete_role(role_name):
+                return jsonify({"error": "Роль не найдена"}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
         return jsonify({"ok": True})
 
     @app.get("/api/reid/map")
