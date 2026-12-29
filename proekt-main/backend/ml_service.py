@@ -21,6 +21,8 @@ from __future__ import annotations
 import base64
 import logging
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -104,6 +106,9 @@ class MLService:
     def __init__(self, config: BackendConfig, db: Database) -> None:
         self.config = config
         self.db = db
+        self._emotion_lock = threading.Lock()
+        self._emotion_cache: Dict[str, Any] = {}
+        self._emotion_cache_ts: Dict[str, float] = {}
 
         # 1. Загружаем базу векторов лиц (зашифрованную, если задан AES-ключ, иначе JSON)
         self.faces_db = self._load_faces_db()
@@ -292,9 +297,21 @@ class MLService:
         live_obj = None
         heatmap_obj = None
 
+        # Эмоции анализируются независимо от with_extras: этот флаг оставлен
+        # только для тяжёлых дополнительных проверок. Кэш ограничивает ML-нагрузку.
+        if rec_cfg.get("emotion_detect", True) and match_dict["status"] in {"matched", "unknown"}:
+            now_mono = time.monotonic()
+            with self._emotion_lock:
+                cached = self._emotion_cache.get(camera_id)
+                cached_at = self._emotion_cache_ts.get(camera_id, 0.0)
+                if cached is not None and now_mono - cached_at < 2.0:
+                    emotion_obj = cached
+                else:
+                    emotion_obj = analyze_emotion(frame, camera_id=camera_id)
+                    self._emotion_cache[camera_id] = emotion_obj
+                    self._emotion_cache_ts[camera_id] = now_mono
+
         if with_extras and match_dict["status"] in {"matched", "unknown"}:
-            if rec_cfg.get("emotion_detect"):
-                emotion_obj = analyze_emotion(frame, camera_id=camera_id)
             if rec_cfg.get("liveness_check"):
                 live_obj = liveness_check(frame, camera_id=camera_id)
             if rec_cfg.get("demographics_detect"):
