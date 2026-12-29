@@ -175,11 +175,11 @@ inline std::string find_python_executable(const fs::path& project_root) {
     std::vector<fs::path> std_candidates;
     if (const char* local_app = std::getenv("LOCALAPPDATA")) {
         const fs::path py_base = fs::path(local_app) / "Programs" / "Python";
-        for (const char* ver : {"Python313", "Python312", "Python311", "Python310", "Python39"}) {
+        for (const char* ver : {"Python311", "Python310"}) {
             std_candidates.push_back(py_base / ver / "python.exe");
         }
     }
-    for (const char* ver : {"Python313", "Python312", "Python311", "Python310"}) {
+    for (const char* ver : {"Python311", "Python310"}) {
         std_candidates.push_back(fs::path("C:\\") / ver / "python.exe");
     }
     for (const auto& c : std_candidates) {
