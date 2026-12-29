@@ -1420,15 +1420,18 @@ def create_app(
         current = next((r for r in database.list_roles() if r["name"] == role_name), None)
         if current is None:
             return jsonify({"error": "Роль не найдена"}), 404
-        role = database.upsert_role(
-            name=role_name,
-            label=str(payload.get("label", current["label"])),
-            description=str(payload.get("description", current["description"])),
-            landing=str(payload.get("landing", current["landing"])),
-            pages=payload.get("pages", current["pages"]),
-            permissions=payload.get("permissions", current["permissions"]),
-            self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
-        )
+        try:
+            role = database.upsert_role(
+                name=role_name,
+                label=str(payload.get("label", current["label"])),
+                description=str(payload.get("description", current["description"])),
+                landing=str(payload.get("landing", current["landing"])),
+                pages=payload.get("pages", current["pages"]),
+                permissions=payload.get("permissions", current["permissions"]),
+                self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
         return jsonify({"role": role})
 
     @app.delete("/api/roles/<string:role_name>")
