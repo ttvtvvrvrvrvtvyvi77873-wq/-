@@ -400,6 +400,41 @@ class Database:
                 (code, label),
             )
 
+        # Миграционные шаблоны для существующих пользователей. После первого запуска
+        # это обычные записи БД: администратор может изменить или удалить их.
+        legacy_roles = {
+            "manager": ("Начальник", "Полный рабочий доступ и управление ролями",
+                ["dashboard:read", "schedule:read", "schedule:write", "analytics:read",
+                 "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
+                 "people:read", "notifications:read", "profile:self", "roles:manage"],
+                ["dashboard", "schedule", "analytics", "reports", "attendance", "people", "notifications", "profile"], False),
+            "security": ("Охранник", "Камеры и контроль проходов",
+                ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout",
+                 "people:read", "notifications:read", "profile:self"],
+                ["camera", "attendance", "people", "notifications", "profile"], False),
+            "employee": ("Сотрудник", "Личные данные и история проходов",
+                ["dashboard:self", "attendance:read_self", "profile:self"],
+                ["dashboard", "attendance", "profile"], True),
+            "staff": ("Персонал", "Личный статус и профиль",
+                ["dashboard:self", "attendance:read_self", "profile:self"],
+                ["dashboard", "attendance", "profile"], True),
+        }
+        for name, (label, description, permissions, pages, self_scoped) in legacy_roles.items():
+            # Начальные роли создаются только один раз. Не восстанавливаем удалённые
+            # администратором разрешения при каждом следующем запуске приложения.
+            exists = conn.execute("SELECT 1 FROM roles WHERE name = ?", (name,)).fetchone()
+            if exists:
+                continue
+            conn.execute(
+                "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
+                (name, label, description, "index.html", json.dumps(pages, ensure_ascii=False), int(self_scoped)),
+            )
+            for code in permissions:
+                conn.execute(
+                    "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
+                    (name, code),
+                )
+
     # ------------------------------------------------------------------
     # 1. Пользователи, заявки на доступ и RBAC
     # ------------------------------------------------------------------
@@ -482,6 +517,8 @@ class Database:
         """Подтверждает аккаунт и назначает роль (вызывается из локальной C++ консоли)."""
         norm_role = normalize_role(role)
         with self._lock, self._connect() as conn:
+            if conn.execute("SELECT 1 FROM roles WHERE name = ?", (norm_role,)).fetchone() is None:
+                raise ValueError(f"Роль «{norm_role}» не существует")
             existing = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             if existing is None:
                 return None
@@ -771,6 +808,10 @@ class Database:
         clean = str(name or "").strip().lower()
         if not clean:
             raise ValueError("Имя роли пустое")
+        if not all(ch.isalnum() or ch in "_-" for ch in clean):
+            raise ValueError("Код роли может содержать только латинские буквы, цифры, _ и -")
+        if clean == "manager" and permissions is not None and "roles:manage" not in set(permissions):
+            raise ValueError("Нельзя лишить базовую роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
@@ -809,6 +850,10 @@ class Database:
         if not clean:
             return False
         with self._lock, self._connect() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE role = ? LIMIT 1", (clean,)).fetchone():
+                raise ValueError("Нельзя удалить роль, пока она назначена пользователям. Сначала переназначьте их.")
+            if clean == "manager":
+                raise ValueError("Нельзя удалить базовую роль первого администратора.")
             cur = conn.execute("DELETE FROM roles WHERE name = ?", (clean,))
             return cur.rowcount > 0
 

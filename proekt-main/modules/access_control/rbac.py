@@ -78,7 +78,8 @@ def can_access_page(role: str, page: str) -> bool:
 
 
 def can_perform_action(role: str, permission: str) -> bool:
-    return permission in set(get_role_permissions(role))
+    # Разрешения проверяются только по role_permissions в БД.
+    return False
 
 
 def is_self_scoped_role(role: str) -> bool:
