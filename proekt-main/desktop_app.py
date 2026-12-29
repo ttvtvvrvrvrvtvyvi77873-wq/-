@@ -172,6 +172,11 @@ class CerberusDesktopApp:
         self._latest_result: Optional[Dict[str, Any]] = None
         self._event_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue()
         self._last_seen_by_name: Dict[str, float] = {}
+        self._presence_last_seen: Dict[str, float] = {}
+        self._present_names: set[str] = set()
+        self._speech_queue: "queue.Queue[Optional[str]]" = queue.Queue()
+        self._speech_thread = threading.Thread(target=self._speech_worker, daemon=True)
+        self._speech_thread.start()
 
         # Счётчики за сегодня
         self._came_today: set[str] = set()
@@ -191,8 +196,10 @@ class CerberusDesktopApp:
         # Настройки UI
         self.var_camera_idx = tk.IntVar(value=0)
         self.var_model_name = tk.StringVar(value="ArcFace")
-        self.var_with_emotion = tk.BooleanVar(value=False)
+        self.var_with_emotion = tk.BooleanVar(value=True)
         self.var_with_liveness = tk.BooleanVar(value=False)
+        self.var_voice_greeting = tk.BooleanVar(value=False)
+        self.var_voice_goodbye = tk.BooleanVar(value=False)
         self.var_dedup_sec = tk.IntVar(value=15)
         self.var_start_time = tk.StringVar(value="08:30")
 
@@ -462,6 +469,30 @@ class CerberusDesktopApp:
             bg="#ffffff",
             anchor="w",
         ).pack(fill=tk.X, pady=3)
+        ttk.Separator(tab_stats, orient="horizontal").pack(fill=tk.X, pady=8)
+        tk.Label(tab_stats, text="Голосовые уведомления", bg="#ffffff", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill=tk.X, pady=(2, 4))
+        tk.Checkbutton(
+            tab_stats,
+            text="Говорить при появлении: «Здравствуйте, имя»",
+            variable=self.var_voice_greeting,
+            bg="#ffffff",
+            anchor="w",
+        ).pack(fill=tk.X, pady=3)
+        tk.Checkbutton(
+            tab_stats,
+            text="Говорить после ухода из зоны камеры: «До свидания, имя»",
+            variable=self.var_voice_goodbye,
+            bg="#ffffff",
+            anchor="w",
+        ).pack(fill=tk.X, pady=3)
+        tk.Label(
+            tab_stats,
+            text="Уход фиксируется, если лицо не появляется в кадре 8 секунд. Для точного контроля выхода камера должна смотреть на проход.",
+            bg="#ffffff",
+            fg="#64748b",
+            justify=tk.LEFT,
+            wraplength=390,
+        ).pack(fill=tk.X, pady=(2, 6))
 
         row_t = tk.Frame(tab_stats, bg="#ffffff", pady=6)
         row_t.pack(fill=tk.X)
@@ -483,6 +514,30 @@ class CerberusDesktopApp:
             pady=8,
             font=("Consolas", 8),
         ).pack(fill=tk.X, pady=(16, 0))
+
+    def _speech_worker(self) -> None:
+        """Озвучивает события в отдельном потоке, не блокируя интерфейс камеры."""
+        try:
+            import pyttsx3  # type: ignore[import-untyped]
+            engine = pyttsx3.init()
+        except Exception:
+            return
+        while True:
+            phrase = self._speech_queue.get()
+            if phrase is None:
+                self._speech_queue.task_done()
+                return
+            try:
+                engine.say(phrase)
+                engine.runAndWait()
+            except Exception:
+                pass
+            finally:
+                self._speech_queue.task_done()
+
+    def _queue_speech(self, phrase: str, enabled: bool) -> None:
+        if enabled and phrase.strip():
+            self._speech_queue.put(phrase)
 
     # ------------------------------------------------------------------
     # РАБОТА КАМЕРЫ В ФОНОВОМ ПОТОКЕ (ОКНО НЕ ЗАВИСАЕТ!)
@@ -628,6 +683,15 @@ class CerberusDesktopApp:
             self._last_latency_ms = ev.get("latency_ms", 0.0)
             key = ev["name"] if ev["matched"] and ev["name"] else "__unknown__"
             now_m = time.monotonic()
+            if ev["matched"] and ev.get("name"):
+                person_name = str(ev["name"]).strip()
+                self._presence_last_seen[person_name] = now_m
+                if person_name not in self._present_names:
+                    self._present_names.add(person_name)
+                    self._queue_speech(
+                        f"Здравствуйте, {person_name}",
+                        bool(self.var_voice_greeting.get()),
+                    )
             dedup = max(1, int(self.var_dedup_sec.get()))
             if now_m - self._last_seen_by_name.get(key, 0.0) < dedup:
                 self._refresh_stats()
@@ -658,6 +722,17 @@ class CerberusDesktopApp:
                 ev.get("camera_label", "cam-0"),
             )
             self._refresh_stats()
+
+        # Если человек больше не появляется в кадре, фиксируем выход из зоны наблюдения.
+        now_presence = time.monotonic()
+        for person_name, last_seen in list(self._presence_last_seen.items()):
+            if now_presence - last_seen >= 8.0:
+                self._presence_last_seen.pop(person_name, None)
+                self._present_names.discard(person_name)
+                self._queue_speech(
+                    f"До свидания, {person_name}",
+                    bool(self.var_voice_goodbye.get()),
+                )
 
         self.root.after(33, self._ui_tick)
 
