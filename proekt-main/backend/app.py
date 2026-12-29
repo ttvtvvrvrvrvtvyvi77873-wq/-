@@ -466,6 +466,17 @@ def create_app(
             or os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
         )
 
+    def _client_ip() -> str:
+        # X-Forwarded-For принимается только при явно доверенном reverse proxy.
+        trust_proxy = os.environ.get("CERBERUS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+        if trust_proxy:
+            forwarded = request.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
+            try:
+                return str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
+        return request.remote_addr or "unknown"
+
     @app.after_request
     def _apply_cors_and_security_headers(response):
         origin = request.headers.get("Origin", "")
@@ -770,7 +781,7 @@ def create_app(
         email = str(payload.get("email", "")).strip()
         password = str(payload.get("password", ""))
         remember = bool(payload.get("remember", False))
-        client_ip = request.remote_addr or "unknown"
+        client_ip = _client_ip()
         if database.is_login_rate_limited(email, client_ip):
             response = jsonify({
                 "error": "Слишком много неудачных попыток входа. Повторите через 15 минут.",
