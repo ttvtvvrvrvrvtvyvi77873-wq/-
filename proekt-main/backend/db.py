@@ -433,26 +433,48 @@ class Database:
                 (code, label),
             )
 
-        # Единственная системная роль нужна для первичной настройки. Остальные роли
-        # создаёт администратор через конструктор; старые записи не удаляем, чтобы
-        # сохранить назначения пользователей при обновлении существующей БД.
-        manager_permissions = [
-            "dashboard:read", "schedule:read", "schedule:write", "analytics:read",
-            "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
-            "people:read", "notifications:read", "profile:self", "roles:manage",
-        ]
-        exists = conn.execute("SELECT 1 FROM roles WHERE name = 'manager'").fetchone()
-        if not exists:
+        # Стартовые шаблоны создаются только при первом создании БД.
+        # После этого роли полностью динамические: администратор может менять
+        # разрешения и удалять незащищённые шаблоны; удалённые роли не воскрешаются.
+        # При обновлении существующей БД пользовательские роли и назначения сохраняются.
+        starter_roles = {
+            "manager": (
+                "Администратор", "Полный рабочий доступ и управление ролями",
+                ["dashboard:read", "schedule:read", "schedule:write", "analytics:read",
+                 "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
+                 "people:read", "notifications:read", "profile:self", "roles:manage"],
+                ["dashboard", "schedule", "analytics", "reports", "attendance", "people",
+                 "notifications", "profile", "roles"], "index.html", False,
+            ),
+            "security": (
+                "Охрана", "Камеры и контроль проходов",
+                ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout",
+                 "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"],
+                ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False,
+            ),
+            "employee": (
+                "Сотрудник", "Личные данные и история проходов",
+                ["dashboard:self", "attendance:read_self", "profile:self"],
+                ["dashboard", "attendance", "profile"], "index.html", True,
+            ),
+            "staff": (
+                "Персонал", "Персональный статус и профиль",
+                ["dashboard:self", "attendance:read_self", "profile:self"],
+                ["dashboard", "profile"], "index.html", True,
+            ),
+        }
+        for name, (label, description, permissions, pages, landing, self_scoped) in starter_roles.items():
+            exists = conn.execute("SELECT 1 FROM roles WHERE name = ?", (name,)).fetchone()
+            if exists:
+                continue
             conn.execute(
                 "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
-                ("manager", "Администратор", "Системная роль первоначальной настройки",
-                 "index.html", json.dumps(["dashboard", "schedule", "analytics", "reports", "attendance",
-                 "people", "notifications", "profile", "roles"], ensure_ascii=False), 0),
+                (name, label, description, landing, json.dumps(pages, ensure_ascii=False), int(self_scoped)),
             )
-            for code in manager_permissions:
+            for code in permissions:
                 conn.execute(
                     "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                    ("manager", code),
+                    (name, code),
                 )
 
     # ------------------------------------------------------------------
