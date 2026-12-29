@@ -64,6 +64,7 @@ if errorlevel 1 (
         set "PY_CMD=py.exe"
         set "PY_ARGS=-3.11"
         "py.exe" -3.11 -c "import sys; raise SystemExit(0 if sys.version_info[:2] == (3,11) else 1)" >nul 2>&1
+        if not errorlevel 1 if exist "%REPO_ROOT%\.venv\Scripts\python.exe" rmdir /s /q "%REPO_ROOT%\.venv"
     )
 )
 "%PY_CMD%" %PY_ARGS% -c "import sys; raise SystemExit(0 if sys.version_info[:2] in ((3,10),(3,11)) else 1)" >nul 2>&1
@@ -72,7 +73,17 @@ if errorlevel 1 (
     echo     [ERROR] Install Python 3.11 and run this builder again.
     exit /b 1
 )
-"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras" >nul 2>&1
+if not exist "%REPO_ROOT%\.venv\Scripts\python.exe" (
+    echo     Creating project virtual environment...
+    "%PY_CMD%" %PY_ARGS% -m venv "%REPO_ROOT%\.venv"
+    if errorlevel 1 (
+        echo     [ERROR] Could not create the project virtual environment.
+        exit /b 1
+    )
+)
+set "PY_CMD=%REPO_ROOT%\.venv\Scripts\python.exe"
+set "PY_ARGS="
+"%PY_CMD%" -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras" >nul 2>&1
 if not errorlevel 1 (
     echo     [OK] OpenCV, NumPy, Pillow and Flask are already installed!
     goto :CHECK_YDB
