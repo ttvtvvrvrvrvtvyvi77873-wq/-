@@ -1016,7 +1016,7 @@ def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
     assert limited.get_json()["code"] == "rate_limited"
     assert limited.headers["Retry-After"] == "900"
 
-    db.clear_login_failures(user["email"], "127.0.0.1")
+    db.clear_login_failures(user["email"], "127.0.0.1", include_ip=True)
     success = client.post(
         "/api/auth/login",
         json={"email": user["email"], "password": "CorrectPass123!"},
