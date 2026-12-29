@@ -1918,7 +1918,7 @@ def create_app(
     # 8. АДМИНИСТРАТИВНЫЕ МАРШРУТЫ — ФИЗИЧЕСКИ ЗАБЛОКИРОВАНЫ В DATA PLANE (403)
     # ------------------------------------------------------------------
     @app.get("/api/settings")
-    @require_auth()
+    @require_auth(permission="camera:view")
     def api_settings_get():
         ret = load_retention_settings(retention_settings_path)
         return jsonify(
@@ -1997,7 +1997,8 @@ def create_app(
     @app.get("/api/pwa/sync")
     @require_auth()
     def api_pwa_sync():
-        return jsonify(ml_service.get_pwa_sync())
+        # Offline bundle may contain face embeddings and audit material; it is not a web export API.
+        return _control_plane_forbidden()
 
     @app.post("/api/bot/max/webhook")
     def api_max_bot_webhook():
