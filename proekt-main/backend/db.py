@@ -87,6 +87,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+def hash_session_token(token: str) -> str:
+    """Возвращает SHA-256-отпечаток высокоэнтропийного случайного токена сессии."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "camera": {
         "device": "Камера #0 (Главный вход)",
@@ -317,6 +322,28 @@ class Database:
             session_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "revoked_reason" not in session_cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN revoked_reason TEXT NOT NULL DEFAULT ''")
+
+            # Однократная миграция: ранее в sessions.token лежали исходные bearer-токены.
+            # После миграции в том же столбце остаётся только SHA-256-отпечаток.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+            migration = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = ?",
+                ("session_tokens_sha256_v1",),
+            ).fetchone()
+            if migration is None:
+                rows = conn.execute("SELECT token FROM sessions").fetchall()
+                for row in rows:
+                    raw_token = str(row["token"])
+                    conn.execute(
+                        "UPDATE sessions SET token = ? WHERE token = ?",
+                        (hash_session_token(raw_token), raw_token),
+                    )
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    ("session_tokens_sha256_v1", _utc_iso()),
+                )
 
     def _seed_defaults(self) -> None:
         now = _utc_iso()
@@ -559,13 +586,15 @@ class Database:
             return self._user_public(row)
 
     def create_session(self, user_id: int, remember: bool = False) -> str:
+        # Исходный токен возвращается клиенту один раз; в БД сохраняется только его отпечаток.
         token = secrets.token_urlsafe(32)
+        token_hash = hash_session_token(token)
         now = _utc_now()
         ttl = timedelta(days=14 if remember else 1)
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO sessions (token, user_id, created_at, expires_at, revoked_reason) VALUES (?, ?, ?, ?, '')",
-                (token, user_id, now.isoformat(), (now + ttl).isoformat()),
+                (token_hash, user_id, now.isoformat(), (now + ttl).isoformat()),
             )
         return token
 
@@ -587,7 +616,7 @@ class Database:
                 JOIN users u ON u.id = s.user_id
                 WHERE s.token = ?
                 """,
-                (token,),
+                (hash_session_token(token),),
             ).fetchone()
             if row is None:
                 return None, "invalid"
@@ -598,7 +627,7 @@ class Database:
             if status == AccountStatus.PENDING.value:
                 return None, "pending"
             if datetime.fromisoformat(row["expires_at"]) < _utc_now():
-                conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                conn.execute("DELETE FROM sessions WHERE token = ?", (hash_session_token(token),))
                 return None, "invalid"
             if status != AccountStatus.APPROVED.value or revoked:
                 return None, "invalid"
@@ -609,8 +638,10 @@ class Database:
         return user if reason == "ok" else None
 
     def delete_session(self, token: str) -> None:
+        if not token:
+            return
         with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.execute("DELETE FROM sessions WHERE token = ?", (hash_session_token(token),))
 
     def list_users(self) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -635,12 +666,27 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._user_public(row) if row else None
 
-    def change_user_password(self, user_id: int, old_password: str, new_password: str) -> bool:
+    def change_user_password(
+        self,
+        user_id: int,
+        old_password: str,
+        new_password: str,
+        current_token: Optional[str] = None,
+    ) -> bool:
+        """Меняет пароль и отзывает все остальные сессии пользователя."""
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
             if row is None or not verify_password(old_password, row["password_hash"]):
                 return False
             conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), user_id))
+            if current_token:
+                current_hash = hash_session_token(current_token)
+                conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                    (int(user_id), current_hash),
+                )
+            else:
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
             return True
 
     def delete_user(self, user_id: int) -> bool:
