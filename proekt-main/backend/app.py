@@ -460,9 +460,11 @@ def create_app(
         configured = os.environ.get("CERBERUS_COOKIE_SECURE", "").strip().lower()
         if configured in {"1", "true", "yes", "on"}:
             return True
-        if configured in {"0", "false", "no", "off"}:
-            return False
-        return _request_is_secure() or os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
+        return (
+            _request_is_secure()
+            or configured in {"1", "true", "yes", "on"}
+            or os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
+        )
 
     @app.after_request
     def _apply_cors_and_security_headers(response):
@@ -754,7 +756,20 @@ def create_app(
         email = str(payload.get("email", "")).strip()
         password = str(payload.get("password", ""))
         remember = bool(payload.get("remember", False))
+        client_ip = request.remote_addr or "unknown"
+        if database.is_login_rate_limited(email, client_ip):
+            response = jsonify({
+                "error": "Слишком много неудачных попыток входа. Повторите через 15 минут.",
+                "code": "rate_limited",
+            })
+            response.headers["Retry-After"] = "900"
+            return response, 429
+
         user = database.authenticate_user(email, password)
+        if user is None:
+            database.record_login_failure(email, client_ip)
+        else:
+            database.clear_login_failures(email, client_ip)
         ok, err_msg, code = assert_account_can_login(user)
         if not ok or user is None:
             status_val = str(user.get("account_status", "")).strip().lower() if user else ""
