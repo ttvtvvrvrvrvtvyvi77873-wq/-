@@ -1517,8 +1517,10 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
     fill_round_rect(g, shell, 16.0f, gp_color(st->pal.card_bg));
     stroke_round_rect(g, shell, 16.0f, gp_color(st->pal.border), 1.0f);
 
-    draw_text(g, L"Подтверждение заявок и роли сотрудников", {shell.X + 22, shell.Y + 14, 420, 24}, 16.5f, gp_color(st->pal.text_primary), true);
-    draw_text(g, L"Новые сотрудники подают заявку на сайте, но доступ выдаётся ТОЛЬКО здесь.", {shell.X + 22, shell.Y + 38, shell.Width - 160, 18}, 12.0f, gp_color(st->pal.text_muted));
+    draw_text(g, L"Пользователи и конструктор динамических ролей", {shell.X + 22, shell.Y + 14, 520, 24}, 16.5f, gp_color(st->pal.text_primary), true);
+    draw_text(g, L"Создавайте роли, задавайте права и назначайте их пользователям без фиксированного списка.", {shell.X + 22, shell.Y + 38, shell.Width - 160, 18}, 12.0f, gp_color(st->pal.text_muted));
+    draw_button(g, st, {shell.X + shell.Width - 390, shell.Y + 16, 132, 32}, L"+ Создать роль", "create_role", 0, true);
+    draw_button(g, st, {shell.X + shell.Width - 250, shell.Y + 16, 118, 32}, L"Удалить роль", "delete_role_prompt", 0, false, true);
     draw_button(g, st, {shell.X + shell.Width - 124, shell.Y + 16, 102, 32}, L"Обновить", "refresh_accounts", 0);
 
     const float list_top = shell.Y + 68;
@@ -1555,14 +1557,11 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
                                       L"  ·  Запрошено: " + utf8_to_wide(u.requested_role.empty() ? u.role : u.requested_role);
             draw_text(g, meta, {row.X + 16, row.Y + 34, 340, 18}, 11.5f, gp_color(st->pal.tag_blue));
 
-            // Кнопки 1-клик назначения роли (Начальник / Охранник / Сотрудник / Персонал) + Блок / Удалить
+            // Роль выбирается администратором из динамического каталога (вводом её кода).
             const float by = row.Y + 48;
-            draw_button(g, st, {row.X + row.Width - 526, by, 92, 28}, L"Начальник", "approve_manager", u.id, !is_pending && u.role == "manager");
-            draw_button(g, st, {row.X + row.Width - 428, by, 86, 28}, L"Охранник", "approve_security", u.id, !is_pending && u.role == "security");
-            draw_button(g, st, {row.X + row.Width - 336, by, 92, 28}, L"Сотрудник", "approve_employee", u.id, !is_pending && u.role == "employee");
-            draw_button(g, st, {row.X + row.Width - 238, by, 84, 28}, L"Персонал", "approve_staff", u.id, !is_pending && u.role == "staff");
-            draw_button(g, st, {row.X + row.Width - 148, by, 64, 28}, L"Блок", "block_account", u.id);
-            draw_button(g, st, {row.X + row.Width - 78, by, 64, 28}, L"Удал.", "delete_account", u.id, false, true);
+            draw_button(g, st, {row.X + row.Width - 238, by, 112, 28}, L"Назначить роль", "assign_role", u.id, false, true);
+            draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
+            draw_button(g, st, {row.X + row.Width - 58, by, 54, 28}, L"Удал.", "delete_account", u.id, false, true);
         }
         ry += row_h + 8;
     }
@@ -2113,7 +2112,10 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
             st->bridge->send_command("{\"cmd\":\"list_journal\"}");
             st->bridge->send_command("{\"cmd\":\"list_audit\"}");
         }
-        if (st->page == PageId::Accounts) st->bridge->send_command("{\"cmd\":\"list_accounts\"}");
+        if (st->page == PageId::Accounts) {
+            st->bridge->send_command("{\"cmd\":\"list_accounts\"}");
+            st->bridge->send_command("{\"cmd\":\"list_roles\"}");
+        }
         if (st->page == PageId::Cameras) st->bridge->send_command("{\"cmd\":\"list_cameras\"}");
         if (st->page == PageId::System) {
             st->bridge->send_command("{\"cmd\":\"get_health\"}");
@@ -2137,14 +2139,82 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
         show_toast(st, "Данные Control Plane обновлены", "info");
     } else if (action == "refresh_accounts") {
         st->bridge->send_command("{\"cmd\":\"list_accounts\"}");
-    } else if (action == "approve_manager") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"manager\"}");
-    } else if (action == "approve_security") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"security\"}");
-    } else if (action == "approve_employee") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"employee\"}");
-    } else if (action == "approve_staff") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"staff\"}");
+        st->bridge->send_command("{\"cmd\":\"list_roles\"}");
+    } else if (action == "create_role") {
+        FormDialogData d;
+        d.title = L"Создать или изменить роль";
+        d.subtitle = L"Код роли — латиница/цифры/_/-. Права указывайте через запятую.";
+        d.label1 = L"Системный код роли:";
+        d.label2 = L"Отображаемое название:";
+        d.label3 = L"Права (через запятую):";
+        d.val1 = L"new_role";
+        d.val2 = L"Новая роль";
+        d.val3 = L"profile:self";
+        d.ok_text = L"Сохранить роль";
+        d.dpi_scale = st->dpi_scale; d.pal = st->pal;
+        if (prompt_form_dialog(st->hwnd, d)) {
+            const std::string name = wide_to_utf8(d.val1);
+            const std::string label = wide_to_utf8(d.val2);
+            const std::string raw = wide_to_utf8(d.val3);
+            std::vector<std::string> perms, pages;
+            std::string token;
+            for (char ch : raw + ",") {
+                if (ch == ',') {
+                    const auto first = token.find_first_not_of(" \t");
+                    const auto last = token.find_last_not_of(" \t");
+                    if (first != std::string::npos) {
+                        const std::string p = token.substr(first, last - first + 1);
+                        perms.push_back(p);
+                        const auto sep = p.find(':');
+                        if (sep != std::string::npos) {
+                            const std::string section = p.substr(0, sep);
+                            if (section == "dashboard" || section == "camera" || section == "attendance" ||
+                                section == "people" || section == "schedule" || section == "analytics" ||
+                                section == "reports" || section == "notifications" || section == "profile") {
+                                if (std::find(pages.begin(), pages.end(), section) == pages.end()) pages.push_back(section);
+                            }
+                        }
+                    }
+                    token.clear();
+                } else token.push_back(ch);
+            }
+            std::string perm_json = "[", page_json = "[";
+            for (size_t i = 0; i < perms.size(); ++i) { if (i) perm_json += ","; perm_json += "\"" + json_escape(perms[i]) + "\""; }
+            for (size_t i = 0; i < pages.size(); ++i) { if (i) page_json += ","; page_json += "\"" + json_escape(pages[i]) + "\""; }
+            perm_json += "]"; page_json += "]";
+            const bool self_scoped = std::find(perms.begin(), perms.end(), "attendance:read_self") != perms.end() &&
+                                     std::find(perms.begin(), perms.end(), "attendance:read_all") == perms.end();
+            st->bridge->send_command("{\"cmd\":\"upsert_role\",\"name\":\"" + json_escape(name) +
+                "\",\"label\":\"" + json_escape(label) + "\",\"description\":\"Настраиваемая роль\""
+                ",\"permissions\":" + perm_json + ",\"pages\":" + page_json +
+                ",\"self_scoped\":" + (self_scoped ? "true" : "false") + "}");
+        }
+    } else if (action == "delete_role_prompt") {
+        FormDialogData d;
+        d.title = L"Удалить роль";
+        d.subtitle = L"Удалить можно только роль, не назначенную пользователям.";
+        d.label1 = L"Код роли:";
+        d.label2 = L"Подтверждение (введите DELETE):";
+        d.val2 = L"";
+        d.label3 = L"";
+        d.ok_text = L"Удалить";
+        d.dpi_scale = st->dpi_scale; d.pal = st->pal;
+        if (prompt_form_dialog(st->hwnd, d) && wide_to_utf8(d.val2) == "DELETE")
+            st->bridge->send_command("{\"cmd\":\"delete_role\",\"name\":\"" + json_escape(wide_to_utf8(d.val1)) + "\"}");
+    } else if (action == "assign_role") {
+        FormDialogData d;
+        d.title = L"Назначить динамическую роль";
+        d.subtitle = L"Введите системный код роли из каталога ролей.";
+        d.label1 = L"Код роли:";
+        d.label2 = L"";
+        d.val1 = L"";
+        d.val2 = L"";
+        d.label3 = L"";
+        d.ok_text = L"Назначить";
+        d.dpi_scale = st->dpi_scale; d.pal = st->pal;
+        if (prompt_form_dialog(st->hwnd, d))
+            st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) +
+                ",\"role\":\"" + json_escape(wide_to_utf8(d.val1)) + "\"}");
     } else if (action == "block_account") {
         st->bridge->send_command("{\"cmd\":\"block_account\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "delete_account") {
