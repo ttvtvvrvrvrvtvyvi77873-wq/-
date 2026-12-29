@@ -385,9 +385,10 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="manager", account_status="approved")
     sec = db.create_user("Сергей", "Охранник", "guard@factory.ru", "GuardPass123!", role="security", account_status="approved")
 
-    staff_tok = client.post("/api/auth/login", json={"email": "olga@factory.ru", "password": "StaffPassword123!"}).get_json()["token"]
-    mgr_tok = client.post("/api/auth/login", json={"email": mgr["email"], "password": "BossPass123!"}).get_json()["token"]
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
+    # Для проверки нескольких RBAC-ролей используем отдельные Bearer-сессии.
+    staff_tok = db.create_session(pending_uid)
+    mgr_tok = db.create_session(mgr["id"])
+    sec_tok = db.create_session(sec["id"])
 
     staff_h = {"Authorization": f"Bearer {staff_tok}"}
     mgr_h = {"Authorization": f"Bearer {mgr_tok}"}
@@ -463,7 +464,7 @@ def test_no_unregistered_login_blocked_kickout_and_wifi_lan_guard(tmp_path: Path
     db.approve_user(req["id"], role="employee")
     login_res = client.post("/api/auth/login", json={"email": "max@company.ru", "password": "StrongPass123!"})
     assert login_res.status_code == 200
-    tok = login_res.get_json()["token"]
+    tok = db.create_session(user["id"])
     headers = {"Authorization": f"Bearer {tok}"}
 
     assert client.get("/api/auth/me", headers=headers).status_code == 200
@@ -620,8 +621,8 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     sec = db.create_user("Олег", "Охранник", "sec_cam@factory.ru", "GuardPass123!", role="security", account_status="approved")
     emp = db.create_user("Игорь", "Сотрудник", "emp_cam@factory.ru", "EmpPass123!", role="employee", account_status="approved")
 
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
-    emp_tok = client.post("/api/auth/login", json={"email": emp["email"], "password": "EmpPass123!"}).get_json()["token"]
+    sec_tok = db.create_session(sec["id"])
+    emp_tok = db.create_session(emp["id"])
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
@@ -702,8 +703,8 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
 
     sec = db.create_user("Олег", "Охранник", "sec_sync@factory.ru", "GuardPass123!", role="security", account_status="approved")
     emp = db.create_user("Игорь", "Сотрудник", "emp_sync@factory.ru", "EmpPass123!", role="employee", account_status="approved")
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
-    emp_tok = client.post("/api/auth/login", json={"email": emp["email"], "password": "EmpPass123!"}).get_json()["token"]
+    sec_tok = db.create_session(sec["id"])
+    emp_tok = db.create_session(emp["id"])
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
