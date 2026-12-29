@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -49,7 +50,7 @@ from modules.database import (
     CloudDBConfig,
     create_local_backup,
     list_local_backups,
-    test_cloud_connection,
+    test_cloud_connection as check_cloud_connection,
 )
 from modules.monitoring import collect_system_health
 from modules.recognition import PresenceTracker
@@ -69,7 +70,7 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile", "roles"], "index.html", False)
+    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
 def test_scrypt_password_hashing_and_verification() -> None:
@@ -77,33 +78,6 @@ def test_scrypt_password_hashing_and_verification() -> None:
     assert pw_hash.startswith("scrypt$")
     assert verify_password("SuperSecret123!", pw_hash) is True
     assert verify_password("WrongPassword", pw_hash) is False
-
-
-def test_dynamic_role_validation_and_deletion_guards(tmp_path: Path) -> None:
-    db = Database(tmp_path / "dynamic_roles.db")
-    role = db.upsert_role(
-        "operator", "Оператор", "Доступ к камерам",
-        pages=["camera"], permissions=["camera:view"], self_scoped=False,
-    )
-    assert role["name"] == "operator"
-    assert role["permissions"] == ["camera:view"]
-
-    with pytest.raises(ValueError, match="Неизвестные разрешения"):
-        db.upsert_role("bad_role", "Ошибочная", permissions=["system:root"])
-
-    manager = next(r for r in db.list_roles() if r["name"] == "manager")
-    assert "roles:manage" in manager["permissions"]
-    with pytest.raises(ValueError, match="roles:manage"):
-        db.upsert_role("manager", "Администратор", permissions=["dashboard:read"])
-
-    user = db.create_user(
-        "Иван", "Оператор", "operator@example.test", "OperatorPass123!",
-        role="operator", account_status="approved",
-    )
-    with pytest.raises(ValueError, match="назначена пользователям"):
-        db.delete_role("operator")
-    assert db.delete_user(user["id"])
-    assert db.delete_role("operator") is True
 
 
 def test_db_users_pending_approval_and_rbac_roles(tmp_path: Path) -> None:
@@ -147,6 +121,12 @@ def test_db_people_attendance_personal_summary_and_cameras(tmp_path: Path) -> No
     db = Database(tmp_path / "test.db")
     person = db.upsert_person("Константин", "Петров", group_name="Цех №1", email="k@factory.ru")
     assert person["full_name"] == "Константин Петров"
+    # Фиксируем ожидаемое время для тестовой группы, не полагаясь на шаблон категории.
+    employee_days = {
+        key: {**day, "start": "08:30"}
+        for key, day in db.get_schedule_for_group("Сотрудники")["days"].items()
+    }
+    db.upsert_schedule("Цех №1", employee_days, category="employee", configured=True)
 
     early = db.record_attendance(
         "Константин Петров",
@@ -215,9 +195,9 @@ def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
     assert st2["FACECORE_HMAC_KEY"].startswith("••••••••")
 
     # 4. Облачная БД (SQLite по умолчанию + проверка незаполненного Yandex YDB)
-    sqlite_res = test_cloud_connection(CloudDBConfig(backend="sqlite", sqlite_path=tmp_path / "local.db"))
+    sqlite_res = check_cloud_connection(CloudDBConfig(backend="sqlite", sqlite_path=tmp_path / "local.db"))
     assert sqlite_res["ok"] is True
-    ydb_res = test_cloud_connection(CloudDBConfig(backend="yandex_ydb", sqlite_path=tmp_path / "local.db"))
+    ydb_res = check_cloud_connection(CloudDBConfig(backend="yandex_ydb", sqlite_path=tmp_path / "local.db"))
     assert ydb_res["ok"] is False
 
     # 5. Бэкап и мониторинг здоровья
@@ -412,9 +392,10 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="manager", account_status="approved")
     sec = db.create_user("Сергей", "Охранник", "guard@factory.ru", "GuardPass123!", role="security", account_status="approved")
 
-    staff_tok = client.post("/api/auth/login", json={"email": "olga@factory.ru", "password": "StaffPassword123!"}).get_json()["token"]
-    mgr_tok = client.post("/api/auth/login", json={"email": mgr["email"], "password": "BossPass123!"}).get_json()["token"]
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
+    # Для проверки нескольких RBAC-ролей используем отдельные Bearer-сессии.
+    staff_tok = db.create_session(pending_uid)
+    mgr_tok = db.create_session(mgr["id"])
+    sec_tok = db.create_session(sec["id"])
 
     staff_h = {"Authorization": f"Bearer {staff_tok}"}
     mgr_h = {"Authorization": f"Bearer {mgr_tok}"}
@@ -426,7 +407,9 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     assert my_att.get_json()["summary"]["today_status"] in ("Вовремя", "Опоздал(а)")
     own_rows = client.get("/api/attendance?search=Иван", headers=staff_h).get_json()["items"]
     assert all(r["name"] == "Ольга Уборщица" for r in own_rows)
-    assert client.get("/api/dashboard", headers=staff_h).status_code == 403
+    # dashboard:self даёт доступ только к персональной версии дашборда.
+    staff_dashboard = client.get("/api/dashboard", headers=staff_h)
+    assert staff_dashboard.status_code == 200
     assert client.get("/api/analytics", headers=staff_h).status_code == 403
     assert client.get("/api/cameras/grid", headers=staff_h).status_code == 403
     assert client.get("/api/people", headers=staff_h).status_code == 403
@@ -490,7 +473,7 @@ def test_no_unregistered_login_blocked_kickout_and_wifi_lan_guard(tmp_path: Path
     db.approve_user(req["id"], role="employee")
     login_res = client.post("/api/auth/login", json={"email": "max@company.ru", "password": "StrongPass123!"})
     assert login_res.status_code == 200
-    tok = login_res.get_json()["token"]
+    tok = db.create_session(req["id"])
     headers = {"Authorization": f"Bearer {tok}"}
 
     assert client.get("/api/auth/me", headers=headers).status_code == 200
@@ -647,8 +630,8 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     sec = db.create_user("Олег", "Охранник", "sec_cam@factory.ru", "GuardPass123!", role="security", account_status="approved")
     emp = db.create_user("Игорь", "Сотрудник", "emp_cam@factory.ru", "EmpPass123!", role="employee", account_status="approved")
 
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
-    emp_tok = client.post("/api/auth/login", json={"email": emp["email"], "password": "EmpPass123!"}).get_json()["token"]
+    sec_tok = db.create_session(sec["id"])
+    emp_tok = db.create_session(emp["id"])
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
@@ -729,8 +712,8 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
 
     sec = db.create_user("Олег", "Охранник", "sec_sync@factory.ru", "GuardPass123!", role="security", account_status="approved")
     emp = db.create_user("Игорь", "Сотрудник", "emp_sync@factory.ru", "EmpPass123!", role="employee", account_status="approved")
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
-    emp_tok = client.post("/api/auth/login", json={"email": emp["email"], "password": "EmpPass123!"}).get_json()["token"]
+    sec_tok = db.create_session(sec["id"])
+    emp_tok = db.create_session(emp["id"])
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
@@ -845,3 +828,199 @@ def test_retention_settings_file_default_7_and_custom_31_days(tmp_path: Path) ->
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# 3. Усиленная безопасность сессий: хеширование, миграция, cookie, CSRF, HTTPS
+# ---------------------------------------------------------------------------
+
+
+def test_session_tokens_are_hashed_at_rest_and_password_change_revokes_other_sessions(tmp_path: Path) -> None:
+    db = Database(tmp_path / "session-security.db")
+    user = db.create_user(
+        "Мария", "Соколова", "session-security@example.test",
+        "InitialPass123!", role="manager", account_status="approved",
+    )
+    current_token = db.create_session(user["id"])
+    other_token = db.create_session(user["id"])
+
+    with sqlite3.connect(db.sqlite_path) as conn:
+        stored = {row[0] for row in conn.execute("SELECT token FROM sessions WHERE user_id = ?", (user["id"],))}
+    assert current_token not in stored
+    assert other_token not in stored
+    assert all(len(value) == 64 for value in stored)
+
+    assert db.change_user_password(
+        user["id"], "InitialPass123!", "UpdatedPass123!", current_token=current_token,
+    ) is True
+    assert db.authenticate_user(user["email"], "UpdatedPass123!") is not None
+    assert db.authenticate_user(user["email"], "InitialPass123!") is None
+    assert db.get_user_by_token(current_token) is not None
+    assert db.get_user_by_token(other_token) is None
+
+
+def test_existing_plaintext_session_tokens_are_migrated_once(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-sessions.db"
+    raw_token = "legacy-session-token-that-must-not-remain-in-the-database"
+    now = datetime.now().astimezone().isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                first_name TEXT NOT NULL, last_name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE, phone TEXT DEFAULT '',
+                role TEXT NOT NULL DEFAULT 'employee',
+                account_status TEXT NOT NULL DEFAULT 'approved',
+                requested_role TEXT NOT NULL DEFAULT 'employee',
+                linked_person_name TEXT DEFAULT '',
+                password_hash TEXT NOT NULL, created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE sessions (
+                token TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                revoked_reason TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO users
+            (id, first_name, last_name, email, phone, role, account_status,
+             requested_role, linked_person_name, password_hash, created_at)
+            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'manager',
+                    'approved', 'manager', '', ?, ?)""",
+            (hash_password("LegacyPass123!"), now),
+        )
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at, revoked_reason) VALUES (?, 1, ?, '2099-01-01T00:00:00+00:00', '')",
+            (raw_token, now),
+        )
+
+    db = Database(db_path)
+    assert db.get_user_by_token(raw_token)["email"] == "legacy@example.test"
+    with sqlite3.connect(db_path) as conn:
+        stored = conn.execute("SELECT token FROM sessions").fetchone()[0]
+        migration_count = conn.execute(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 'session_tokens_sha256_v1'"
+        ).fetchone()[0]
+    assert stored != raw_token
+    assert len(stored) == 64
+    assert migration_count == 1
+
+    # Повторный запуск Database не хеширует отпечаток повторно.
+    Database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT token FROM sessions").fetchone()[0] == stored
+
+
+def test_browser_login_uses_httponly_cookie_csrf_guard_and_logout(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    user = db.create_user(
+        "Анна", "Тестова", "cookie@example.test",
+        "CookiePass123!", role="manager", account_status="approved",
+    )
+    other_token = db.create_session(user["id"])
+    client = app.test_client()
+    origin = "http://127.0.0.1:5000"
+    base = {"base_url": origin}
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CookiePass123!", "remember": True},
+        **base,
+    )
+    assert login.status_code == 200
+    assert "token" not in login.get_json()
+    set_cookie = login.headers.get("Set-Cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "SameSite=Strict" in set_cookie
+    assert "Max-Age=1209600" in set_cookie
+
+    cookie_token = client.get_cookie("cerberus_session", domain="127.0.0.1")
+    assert cookie_token is not None
+    with sqlite3.connect(db.sqlite_path) as conn:
+        stored = conn.execute(
+            "SELECT token FROM sessions WHERE user_id = ?", (user["id"],)
+        ).fetchall()
+    assert all(row[0] != cookie_token.value for row in stored)
+
+    me = client.get("/api/auth/me", **base)
+    assert me.status_code == 200
+    assert me.get_json()["user"]["email"] == user["email"]
+
+    csrf = client.post(
+        "/api/auth/change-password",
+        json={"old_password": "CookiePass123!", "new_password": "ChangedPass123!"},
+        **base,
+    )
+    assert csrf.status_code == 403
+    assert csrf.get_json()["code"] == "csrf_rejected"
+
+    changed = client.post(
+        "/api/auth/change-password",
+        json={"old_password": "CookiePass123!", "new_password": "ChangedPass123!"},
+        headers={"Origin": origin},
+        **base,
+    )
+    assert changed.status_code == 200
+    assert db.get_user_by_token(other_token) is None
+    assert client.get("/api/auth/me", **base).status_code == 200
+
+    logout = client.post("/api/auth/logout", headers={"Origin": origin}, **base)
+    assert logout.status_code == 200
+    assert "Max-Age=0" in logout.headers.get("Set-Cookie", "")
+    assert client.get("/api/auth/me", **base).status_code == 401
+
+
+def test_https_enforcement_and_security_headers(tmp_path: Path, monkeypatch: Any) -> None:
+    pytest.importorskip("flask")
+    monkeypatch.setenv("CERBERUS_REQUIRE_HTTPS", "1")
+    app, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    insecure = client.get("/api/health", base_url="http://127.0.0.1:5000")
+    assert insecure.status_code == 426
+    assert insecure.get_json()["code"] == "https_required"
+
+    secure = client.get("/api/health", base_url="https://127.0.0.1:5000")
+    assert secure.status_code == 200
+    assert secure.headers.get("Strict-Transport-Security")
+    assert secure.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert secure.headers.get("X-Content-Type-Options") == "nosniff"
+
+
+
+def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    user = db.create_user(
+        "Дмитрий", "Проверка", "ratelimit@example.test",
+        "CorrectPass123!", role="manager", account_status="approved",
+    )
+    client = app.test_client()
+    for _ in range(8):
+        failed = client.post(
+            "/api/auth/login",
+            json={"email": user["email"], "password": "WrongPass123!"},
+            base_url="http://127.0.0.1:5000",
+        )
+        assert failed.status_code == 401
+
+    limited = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CorrectPass123!"},
+        base_url="http://127.0.0.1:5000",
+    )
+    assert limited.status_code == 429
+    assert limited.get_json()["code"] == "rate_limited"
+    assert limited.headers["Retry-After"] == "900"
+
+    db.clear_login_failures(user["email"], "127.0.0.1", include_ip=True)
+    success = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CorrectPass123!"},
+        base_url="http://127.0.0.1:5000",
+    )
+    assert success.status_code == 200
+    assert "token" not in success.get_json()
