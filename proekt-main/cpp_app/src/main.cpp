@@ -1521,7 +1521,7 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
     draw_text(g, L"Пользователи и конструктор динамических ролей", {shell.X + 22, shell.Y + 14, 520, 24}, 16.5f, gp_color(st->pal.text_primary), true);
     draw_text(g, L"Создавайте роли, задавайте права и назначайте их пользователям без фиксированного списка.", {shell.X + 22, shell.Y + 38, shell.Width - 160, 18}, 12.0f, gp_color(st->pal.text_muted));
     draw_text(g, utf8_to_wide("Роли: " + (st->roles_summary.empty() ? std::string("загрузка каталога...") : st->roles_summary)), {shell.X + 22, shell.Y + 56, shell.Width - 44, 18}, 10.5f, gp_color(st->pal.tag_blue));
-    draw_button(g, st, {shell.X + shell.Width - 390, shell.Y + 16, 132, 32}, L"+ Создать роль", "create_role", 0, true);
+    draw_button(g, st, {shell.X + shell.Width - 390, shell.Y + 16, 132, 32}, L"+ Создать / изменить", "create_role", 0, true);
     draw_button(g, st, {shell.X + shell.Width - 250, shell.Y + 16, 118, 32}, L"Удалить роль", "delete_role_prompt", 0, false, true);
     draw_button(g, st, {shell.X + shell.Width - 124, shell.Y + 16, 102, 32}, L"Обновить", "refresh_accounts", 0);
 
@@ -2153,7 +2153,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "create_role") {
         FormDialogData d;
         d.title = L"Создать или изменить роль";
-        d.subtitle = L"Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all/read_self/export/checkout, people:read, camera:view/recognize, notifications:read, profile:self, roles:manage.";
+        d.subtitle = L"Новый код создаёт роль, существующий код обновляет её. Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all, attendance:read_self, attendance:export, attendance:checkout, people:read, camera:view, camera:recognize, notifications:read, profile:self, roles:manage.";
         d.label1 = L"Системный код роли:";
         d.label2 = L"Отображаемое название:";
         d.label3 = L"Права (через запятую):";
@@ -2214,7 +2214,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "assign_role") {
         FormDialogData d;
         d.title = L"Назначить динамическую роль";
-        d.subtitle = L"Введите системный код роли из каталога ролей.";
+        d.subtitle = utf8_to_wide("Доступные роли: " + st->roles_summary + ". Введите код нужной роли.");
         d.label1 = L"Код роли:";
         d.label2 = L"";
         d.val1 = L"";
