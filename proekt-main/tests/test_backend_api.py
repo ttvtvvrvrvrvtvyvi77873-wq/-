@@ -980,3 +980,39 @@ def test_https_enforcement_and_security_headers(tmp_path: Path, monkeypatch: Any
     assert secure.headers.get("Strict-Transport-Security")
     assert secure.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
     assert secure.headers.get("X-Content-Type-Options") == "nosniff"
+
+
+
+def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    user = db.create_user(
+        "Дмитрий", "Проверка", "ratelimit@example.test",
+        "CorrectPass123!", role="manager", account_status="approved",
+    )
+    client = app.test_client()
+    for _ in range(8):
+        failed = client.post(
+            "/api/auth/login",
+            json={"email": user["email"], "password": "WrongPass123!"},
+            base_url="http://127.0.0.1:5000",
+        )
+        assert failed.status_code == 401
+
+    limited = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CorrectPass123!"},
+        base_url="http://127.0.0.1:5000",
+    )
+    assert limited.status_code == 429
+    assert limited.get_json()["code"] == "rate_limited"
+    assert limited.headers["Retry-After"] == "900"
+
+    db.clear_login_failures(user["email"], "127.0.0.1")
+    success = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CorrectPass123!"},
+        base_url="http://127.0.0.1:5000",
+    )
+    assert success.status_code == 200
+    assert "token" not in success.get_json()
