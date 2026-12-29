@@ -45,7 +45,7 @@ if not defined PY_CMD (
     where py.exe >nul 2>&1
     if not errorlevel 1 (
         set "PY_CMD=py.exe"
-        set "PY_ARGS=-3"
+        set "PY_ARGS=-3.11"
     )
 )
 
@@ -57,6 +57,15 @@ if not defined PY_CMD (
 )
 
 echo     Found Python: %PY_CMD% %PY_ARGS%
+"%PY_CMD%" %PY_ARGS% -c "import sys; raise SystemExit(0 if sys.version_info[:2] in ((3,10),(3,11)) else 1)" >nul 2>&1
+if errorlevel 1 (
+    where py.exe >nul 2>&1
+    if not errorlevel 1 (
+        set "PY_CMD=py.exe"
+        set "PY_ARGS=-3.11"
+        "py.exe" -3.11 -c "import sys; raise SystemExit(0 if sys.version_info[:2] == (3,11) else 1)" >nul 2>&1
+    )
+)
 "%PY_CMD%" %PY_ARGS% -c "import sys; raise SystemExit(0 if sys.version_info[:2] in ((3,10),(3,11)) else 1)" >nul 2>&1
 if errorlevel 1 (
     echo     [ERROR] DeepFace/TensorFlow require Python 3.10 or 3.11.
