@@ -641,7 +641,7 @@ def test_5_1_analyze_emotion(monkeypatch: pytest.MonkeyPatch) -> None:
         "detect_face",
         lambda img, **kw: DetectionResult(found=True, faces=[FaceBox(60, 40, 120, 120)]),
     )
-    monkeypatch.setattr(ext, "DeepFace", _FakeDeepFace(_unit_vec(51)))
+    monkeypatch.setattr(ext, "get_deepface", lambda: _FakeDeepFace(_unit_vec(51)))
 
     emo = analyze_emotion(frame, camera_id="cam-lobby")
     assert emo.available is True

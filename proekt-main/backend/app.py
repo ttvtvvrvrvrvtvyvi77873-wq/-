@@ -447,6 +447,31 @@ def create_app(
             return "local"
         return "lan" if cfg.host in ("0.0.0.0", "::") else "local"
 
+    session_cookie_name = "cerberus_session"
+
+    def _request_is_secure() -> bool:
+        if request.is_secure:
+            return True
+        trust_proxy = os.environ.get("CERBERUS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+        return trust_proxy and forwarded_proto == "https"
+
+    def _cookie_is_secure() -> bool:
+        configured = os.environ.get("CERBERUS_COOKIE_SECURE", "").strip().lower()
+        return configured in {"1", "true", "yes", "on"} or _request_is_secure() or (
+            os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
+        )
+
+    def _client_ip() -> str:
+        trust_proxy = os.environ.get("CERBERUS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+        if trust_proxy:
+            forwarded = request.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
+            try:
+                return str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
+        return request.remote_addr or "unknown"
+
     @app.after_request
     def _apply_cors_and_security_headers(response):
         origin = request.headers.get("Origin", "")
@@ -455,10 +480,19 @@ def create_app(
         if _is_origin_allowed(origin, cfg, same_host_origin, mode in ("lan", "public")):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
-            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Token"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Token, X-Cerberus-Request"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        if response.status_code == 401 and request.cookies.get(session_cookie_name) and not request.headers.get("Authorization", "").lower().startswith("bearer "):
+            response.delete_cookie(session_cookie_name, path="/", secure=_cookie_is_secure(), httponly=True, samesite="Strict")
+        if _request_is_secure():
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
     @app.before_request
@@ -478,15 +512,26 @@ def create_app(
                         return jsonify({"error": "Веб-портал работает в режиме «Только этот ПК» (127.0.0.1)."}), 403
                 except ValueError:
                     pass
+        if os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"} and not _request_is_secure():
+            return jsonify({"error": "Для веб-портала обязательно HTTPS-соединение.", "code": "https_required"}), 426
         if request.method == "OPTIONS":
             return Response(status=204)
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.cookies.get(session_cookie_name)
+            and not request.headers.get("Authorization", "").lower().startswith("bearer ")
+            and request.path not in {"/api/auth/login", "/api/auth/request-access"}
+        ):
+            origin = request.headers.get("Origin", "").rstrip("/")
+            if not origin or origin != request.host_url.rstrip("/"):
+                return jsonify({"error": "Запрос отклонён проверкой CSRF Origin.", "code": "csrf_rejected"}), 403
         return None
 
     def _extract_bearer_token() -> str:
         header = request.headers.get("Authorization", "")
         if header.lower().startswith("bearer "):
             return header[7:].strip()
-        return ""
+        return request.cookies.get(session_cookie_name, "").strip()
 
     def _control_plane_forbidden():
         return (
@@ -687,7 +732,7 @@ def create_app(
                 password=password,
                 requested_role=requested_role,
                 phone=str(payload.get("phone", "")),
-                linked_person_name=str(payload.get("linked_person_name", "")),
+                linked_person_name="",
             )
         except Exception:
             return jsonify({"error": "Пользователь с таким email уже существует"}), 409
@@ -717,7 +762,16 @@ def create_app(
         email = str(payload.get("email", "")).strip()
         password = str(payload.get("password", ""))
         remember = bool(payload.get("remember", False))
+        client_ip = _client_ip()
+        if database.is_login_rate_limited(email, client_ip):
+            response = jsonify({"error": "Слишком много неудачных попыток входа. Повторите через 15 минут.", "code": "rate_limited"})
+            response.headers["Retry-After"] = "900"
+            return response, 429
         user = database.authenticate_user(email, password)
+        if user is None:
+            database.record_login_failure(email, client_ip)
+        else:
+            database.clear_login_failures(email, client_ip)
         ok, err_msg, code = assert_account_can_login(user)
         if not ok or user is None:
             status_val = str(user.get("account_status", "")).strip().lower() if user else ""
@@ -735,13 +789,23 @@ def create_app(
             "bi-box-arrow-in-right",
             "primary",
         )
-        return jsonify({"user": user, "token": token})
+        response = jsonify({"user": user})
+        response.set_cookie(
+            session_cookie_name, token,
+            max_age=14 * 24 * 60 * 60 if remember else None,
+            httponly=True, secure=_cookie_is_secure(), samesite="Strict", path="/",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/auth/logout")
     @require_auth()
     def api_logout():
         database.delete_session(g.current_token)
-        return jsonify({"ok": True})
+        response = jsonify({"ok": True})
+        response.delete_cookie(session_cookie_name, path="/", secure=_cookie_is_secure(), httponly=True, samesite="Strict")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/api/auth/me")
     @require_auth()
@@ -771,7 +835,7 @@ def create_app(
         new_pw = str(payload.get("new_password", ""))
         if len(new_pw) < 8:
             return jsonify({"error": "Новый пароль должен быть не короче 8 символов"}), 400
-        ok = database.change_user_password(g.current_user["id"], old_pw, new_pw)
+        ok = database.change_user_password(g.current_user["id"], old_pw, new_pw, current_token=g.current_token)
         if not ok:
             return jsonify({"error": "Старый пароль введён неверно"}), 400
         database.log_admin_action(g.current_user["email"], "Сменил пароль своей учётной записи", "bi-key-fill", "warning")
@@ -780,11 +844,12 @@ def create_app(
     @app.get("/api/profile/audit")
     @require_auth(permission="profile:self")
     def api_profile_audit():
-        # Сотрудник/персонал видит только свои записи аудита
-        all_items = database.list_admin_actions(limit=50)
-        if g.current_user.get("self_scoped"):
-            email = g.current_user["email"].lower()
-            all_items = [a for a in all_items if str(a.get("user_email", "")).lower() == email]
+        # Профиль даёт доступ только к собственным событиям; флаг self_scoped не является ACL.
+        email = g.current_user["email"].lower()
+        all_items = [
+            a for a in database.list_admin_actions(limit=200)
+            if str(a.get("user_email", "")).lower() == email
+        ]
         return jsonify({"items": all_items[:30]})
 
     # ------------------------------------------------------------------
@@ -793,6 +858,9 @@ def create_app(
     @app.get("/api/my-attendance")
     @require_auth()
     def api_my_attendance():
+        permissions = set(g.current_user.get("permissions") or [])
+        if not ({"attendance:read_self", "attendance:read_all", "dashboard:self", "dashboard:read"} & permissions):
+            return jsonify({"error": "Недостаточно прав для просмотра личной посещаемости."}), 403
         person_name = g.current_user.get("linked_person_name") or g.current_user.get("full_name") or ""
         summary = database.get_personal_attendance_summary(person_name)
         summary["role"] = g.current_user["role"]
@@ -803,7 +871,8 @@ def create_app(
     @require_auth(permission="dashboard:read")
     def api_dashboard():
         user = g.current_user
-        if user.get("self_scoped"):
+        user_permissions = set(user.get("permissions") or [])
+        if "dashboard:self" in user_permissions and "dashboard:read" not in user_permissions:
             person_name = user.get("linked_person_name") or user.get("full_name") or ""
             summary = database.get_personal_attendance_summary(person_name)
             return jsonify(
@@ -1456,9 +1525,14 @@ def create_app(
     @require_auth()
     def api_attendance_list():
         user = g.current_user
-        exact_name = None
-        if user.get("self_scoped"):
-            exact_name = user.get("linked_person_name") or user.get("full_name") or "__none__"
+        permissions = set(user.get("permissions") or [])
+        can_read_all = "attendance:read_all" in permissions
+        can_read_self = "attendance:read_self" in permissions
+        if not (can_read_all or can_read_self):
+            return jsonify({"error": "Недостаточно прав для чтения журнала посещений."}), 403
+        exact_name = None if can_read_all else (
+            user.get("linked_person_name") or user.get("full_name") or "__none__"
+        )
         rows = database.list_attendance(
             event_date=request.args.get("date") or None,
             date_from=request.args.get("date_from") or None,
@@ -1488,13 +1562,20 @@ def create_app(
     @require_auth(permission="attendance:export")
     def api_attendance_export():
         fmt = request.args.get("format", "csv").strip().lower()
+        permissions = set(g.current_user.get("permissions") or [])
+        if "attendance:read_all" not in permissions and "attendance:read_self" not in permissions:
+            return jsonify({"error": "Недостаточно прав для экспорта журнала посещений."}), 403
+        exact_name = None if "attendance:read_all" in permissions else (
+            g.current_user.get("linked_person_name") or g.current_user.get("full_name") or "__none__"
+        )
         rows = database.list_attendance(
             event_date=request.args.get("date") or None,
             date_from=request.args.get("date_from") or None,
             date_to=request.args.get("date_to") or None,
-            search=request.args.get("search") or None,
-            group_name=request.args.get("group") or None,
+            search=None if exact_name else (request.args.get("search") or None),
+            group_name=None if exact_name else (request.args.get("group") or None),
             status=request.args.get("status") or None,
+            exact_person_name=exact_name,
             limit=5000,
         )
         headers = ["Дата", "ФИО", "Группа", "Вход", "Выход", "Статус", "Камера", "Уверенность"]
@@ -1727,7 +1808,7 @@ def create_app(
             "unconfigured_count": len(unconfigured),
             "weekdays": serialize_weekdays_meta(),
             "presets": presets,
-            "can_edit": can_perform_action(user["role"], "schedule:write"),
+            "can_edit": "schedule:write" in set(user.get("permissions") or []),
         }
 
     @app.get("/api/schedules")
@@ -1837,7 +1918,7 @@ def create_app(
     # 8. АДМИНИСТРАТИВНЫЕ МАРШРУТЫ — ФИЗИЧЕСКИ ЗАБЛОКИРОВАНЫ В DATA PLANE (403)
     # ------------------------------------------------------------------
     @app.get("/api/settings")
-    @require_auth()
+    @require_auth(permission="camera:view")
     def api_settings_get():
         ret = load_retention_settings(retention_settings_path)
         return jsonify(
@@ -1916,7 +1997,8 @@ def create_app(
     @app.get("/api/pwa/sync")
     @require_auth()
     def api_pwa_sync():
-        return jsonify(ml_service.get_pwa_sync())
+        # Offline bundle may contain face embeddings and audit material; it is not a web export API.
+        return _control_plane_forbidden()
 
     @app.post("/api/bot/max/webhook")
     def api_max_bot_webhook():

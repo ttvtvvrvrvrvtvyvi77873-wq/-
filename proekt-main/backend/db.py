@@ -87,6 +87,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+def hash_session_token(token: str) -> str:
+    """SHA-256-отпечаток криптографически случайного токена сессии."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "camera": {
         "device": "Камера #0 (Главный вход)",
@@ -174,6 +179,13 @@ class Database:
                     expires_at TEXT NOT NULL,
                     revoked_reason TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS auth_login_attempts (
+                    attempt_key TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    window_started_at TEXT NOT NULL,
+                    blocked_until TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS people (
@@ -317,6 +329,27 @@ class Database:
             session_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "revoked_reason" not in session_cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN revoked_reason TEXT NOT NULL DEFAULT ''")
+
+            # Однократная миграция старых открытых токенов на SHA-256-отпечатки.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+            migration = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = ?",
+                ("session_tokens_sha256_v1",),
+            ).fetchone()
+            if migration is None:
+                rows = conn.execute("SELECT token FROM sessions").fetchall()
+                for row in rows:
+                    raw_token = str(row["token"])
+                    conn.execute(
+                        "UPDATE sessions SET token = ? WHERE token = ?",
+                        (hash_session_token(raw_token), raw_token),
+                    )
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    ("session_tokens_sha256_v1", _utc_iso()),
+                )
 
     def _seed_defaults(self) -> None:
         now = _utc_iso()
@@ -537,6 +570,75 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             return self._user_public(row)
 
+    @staticmethod
+    def _login_attempt_keys(email: str, client_ip: str) -> tuple[str, str]:
+        email_key = hashlib.sha256(("email:" + email.strip().lower()).encode("utf-8")).hexdigest()
+        ip_key = hashlib.sha256(("ip:" + (client_ip.strip() or "unknown")).encode("utf-8")).hexdigest()
+        return email_key, ip_key
+
+    def is_login_rate_limited(
+        self, email: str, client_ip: str, max_attempts: int = 8, window_seconds: int = 900,
+    ) -> bool:
+        now = _utc_now()
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT attempts, window_started_at, blocked_until FROM auth_login_attempts WHERE attempt_key IN (?, ?)",
+                keys,
+            ).fetchall()
+            for row in rows:
+                blocked_until = str(row["blocked_until"] or "")
+                if blocked_until:
+                    try:
+                        if datetime.fromisoformat(blocked_until) > now:
+                            return True
+                    except ValueError:
+                        pass
+                try:
+                    started = datetime.fromisoformat(row["window_started_at"])
+                except ValueError:
+                    started = now - timedelta(seconds=window_seconds + 1)
+                if (now - started).total_seconds() < window_seconds and int(row["attempts"]) >= max_attempts:
+                    return True
+            return False
+
+    def record_login_failure(
+        self, email: str, client_ip: str, max_attempts: int = 8,
+        window_seconds: int = 900, lockout_seconds: int = 900,
+    ) -> None:
+        now = _utc_now()
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            for key in keys:
+                row = conn.execute(
+                    "SELECT attempts, window_started_at FROM auth_login_attempts WHERE attempt_key = ?",
+                    (key,),
+                ).fetchone()
+                try:
+                    started = datetime.fromisoformat(row["window_started_at"]) if row else now
+                except ValueError:
+                    started = now
+                if row is None or (now - started).total_seconds() >= window_seconds:
+                    attempts, started = 1, now
+                else:
+                    attempts = int(row["attempts"]) + 1
+                blocked_until = (now + timedelta(seconds=lockout_seconds)).isoformat() if attempts >= max_attempts else ""
+                conn.execute(
+                    """INSERT INTO auth_login_attempts (attempt_key, attempts, window_started_at, blocked_until)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(attempt_key) DO UPDATE SET attempts=excluded.attempts,
+                    window_started_at=excluded.window_started_at, blocked_until=excluded.blocked_until""",
+                    (key, attempts, started.isoformat(), blocked_until),
+                )
+
+    def clear_login_failures(self, email: str, client_ip: str, include_ip: bool = True) -> None:
+        email_key, ip_key = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            if include_ip:
+                conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key IN (?, ?)", (email_key, ip_key))
+            else:
+                conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key = ?", (email_key,))
+
     def authenticate_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
         clean_email = email.strip().lower()
         with self._lock, self._connect() as conn:
@@ -547,12 +649,13 @@ class Database:
 
     def create_session(self, user_id: int, remember: bool = False) -> str:
         token = secrets.token_urlsafe(32)
+        token_hash = hash_session_token(token)
         now = _utc_now()
         ttl = timedelta(days=14 if remember else 1)
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO sessions (token, user_id, created_at, expires_at, revoked_reason) VALUES (?, ?, ?, ?, '')",
-                (token, user_id, now.isoformat(), (now + ttl).isoformat()),
+                (token_hash, user_id, now.isoformat(), (now + ttl).isoformat()),
             )
         return token
 
@@ -574,7 +677,7 @@ class Database:
                 JOIN users u ON u.id = s.user_id
                 WHERE s.token = ?
                 """,
-                (token,),
+                (hash_session_token(token),),
             ).fetchone()
             if row is None:
                 return None, "invalid"
@@ -585,7 +688,7 @@ class Database:
             if status == AccountStatus.PENDING.value:
                 return None, "pending"
             if datetime.fromisoformat(row["expires_at"]) < _utc_now():
-                conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                conn.execute("DELETE FROM sessions WHERE token = ?", (hash_session_token(token),))
                 return None, "invalid"
             if status != AccountStatus.APPROVED.value or revoked:
                 return None, "invalid"
@@ -596,8 +699,10 @@ class Database:
         return user if reason == "ok" else None
 
     def delete_session(self, token: str) -> None:
+        if not token:
+            return
         with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.execute("DELETE FROM sessions WHERE token = ?", (hash_session_token(token),))
 
     def list_users(self) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -622,12 +727,22 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._user_public(row) if row else None
 
-    def change_user_password(self, user_id: int, old_password: str, new_password: str) -> bool:
+    def change_user_password(
+        self, user_id: int, old_password: str, new_password: str, current_token: Optional[str] = None,
+    ) -> bool:
+        """Меняет пароль и отзывает все остальные сессии пользователя."""
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
             if row is None or not verify_password(old_password, row["password_hash"]):
                 return False
             conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), user_id))
+            if current_token:
+                conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                    (int(user_id), hash_session_token(current_token)),
+                )
+            else:
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
             return True
 
     def delete_user(self, user_id: int) -> bool:
@@ -1206,19 +1321,6 @@ class Database:
         """Персональная сводка для ролей `employee` (свои опоздания) и `staff` (опоздала/не опоздала)."""
         today = today_str or date.today().isoformat()
         rows = self.list_attendance(exact_person_name=person_name, limit=90)
-        today_rec = next((r for r in rows if r["date"] == today), None)
-        if today_rec is None:
-            today_status = "Не отмечен(а)"
-            is_late_today = False
-            check_in_today = "—"
-            check_out_today = "—"
-        else:
-            is_late_today = today_rec["status"] == "Опоздал"
-            today_status = "Опоздал(а)" if is_late_today else "Вовремя"
-            check_in_today = today_rec["check_in"]
-            check_out_today = today_rec["check_out"]
-
-        late_rows = [r for r in rows if r["status"] == "Опоздал"]
         person = self.get_person_by_name(person_name)
         p_group = person["group_name"] if person else ""
         linked_role = ""
@@ -1229,6 +1331,36 @@ class Database:
             ).fetchone()
             if urow:
                 linked_role = str(urow["role"] or "")
+
+        schedule_cache: Dict[str, Dict[str, Any]] = {}
+
+        def _row_is_late(row: Dict[str, Any]) -> bool:
+            # Статус прохода может стать «Вышел» после checkout, но это не должно
+            # стирать факт опоздания. Пересчитываем его по времени входа и расписанию.
+            group = str(row.get("group") or p_group or "")
+            if group not in schedule_cache:
+                schedule_cache[group] = self.get_schedule_for_group(group, user_role=linked_role)
+            try:
+                event_dt = datetime.strptime(
+                    f"{row['date']} {row['check_in']}", "%Y-%m-%d %H:%M"
+                )
+                return bool(evaluate_arrival_against_schedule(schedule_cache[group], event_dt)["is_late"])
+            except (KeyError, TypeError, ValueError):
+                return row.get("status") == "Опоздал"
+
+        today_rec = next((r for r in rows if r["date"] == today), None)
+        if today_rec is None:
+            today_status = "Не отмечен(а)"
+            is_late_today = False
+            check_in_today = "—"
+            check_out_today = "—"
+        else:
+            is_late_today = _row_is_late(today_rec)
+            today_status = "Опоздал(а)" if is_late_today else "Вовремя"
+            check_in_today = today_rec["check_in"]
+            check_out_today = today_rec["check_out"]
+
+        late_rows = [r for r in rows if _row_is_late(r)]
         sched = self.get_schedule_for_group(p_group, user_role=linked_role)
         try:
             ref_dt = datetime.strptime(today, "%Y-%m-%d")

@@ -77,7 +77,7 @@
   function ensureAuthenticated() {
     const page = document.body.dataset.page;
     if (!page || page === "login") return true;
-    if (!API.getToken()) {
+    if (!API.getCachedUser()) {
       window.location.href = "login.html";
       return false;
     }
@@ -113,7 +113,7 @@
         localStorage.setItem("theme", normalized);
       } catch (_) {}
       updateThemeButtons(normalized);
-      if (syncBackend && API && API.getToken && API.getToken()) {
+      if (syncBackend && API && API.getCachedUser && API.getCachedUser()) {
         // Тема хранится локально в браузере (настройки сервера меняются только в Cerberus.exe)
       }
     }

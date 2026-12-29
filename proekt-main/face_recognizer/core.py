@@ -933,7 +933,8 @@ def find_person(
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
 
-            if best_name is not None and best_dist <= active_threshold:
+            # Small epsilon avoids rejecting an exact threshold match due to float32 rounding.
+            if best_name is not None and best_dist <= active_threshold + 1e-7:
                 confidence = calculate_confidence(best_dist, active_threshold)
                 if isinstance(database.get(best_name), dict):
                     database[best_name]["recognition_count"] = (
