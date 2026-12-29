@@ -858,6 +858,9 @@ def create_app(
     @app.get("/api/my-attendance")
     @require_auth()
     def api_my_attendance():
+        permissions = set(g.current_user.get("permissions") or [])
+        if not ({"attendance:read_self", "attendance:read_all", "dashboard:self", "dashboard:read"} & permissions):
+            return jsonify({"error": "Недостаточно прав для просмотра личной посещаемости."}), 403
         person_name = g.current_user.get("linked_person_name") or g.current_user.get("full_name") or ""
         summary = database.get_personal_attendance_summary(person_name)
         summary["role"] = g.current_user["role"]
