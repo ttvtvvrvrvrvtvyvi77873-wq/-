@@ -447,6 +447,23 @@ def create_app(
             return "local"
         return "lan" if cfg.host in ("0.0.0.0", "::") else "local"
 
+    session_cookie_name = "cerberus_session"
+
+    def _request_is_secure() -> bool:
+        if request.is_secure:
+            return True
+        trust_proxy = os.environ.get("CERBERUS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+        return trust_proxy and forwarded_proto == "https"
+
+    def _cookie_is_secure() -> bool:
+        configured = os.environ.get("CERBERUS_COOKIE_SECURE", "").strip().lower()
+        if configured in {"1", "true", "yes", "on"}:
+            return True
+        if configured in {"0", "false", "no", "off"}:
+            return False
+        return _request_is_secure() or os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
+
     @app.after_request
     def _apply_cors_and_security_headers(response):
         origin = request.headers.get("Origin", "")
@@ -455,10 +472,15 @@ def create_app(
         if _is_origin_allowed(origin, cfg, same_host_origin, mode in ("lan", "public")):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
-            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Token"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Token, X-Cerberus-Request"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if _request_is_secure():
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
     @app.before_request
@@ -478,15 +500,30 @@ def create_app(
                         return jsonify({"error": "Веб-портал работает в режиме «Только этот ПК» (127.0.0.1)."}), 403
                 except ValueError:
                     pass
+        if os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"} and not _request_is_secure():
+            return jsonify({"error": "Для веб-портала обязательно HTTPS-соединение.", "code": "https_required"}), 426
         if request.method == "OPTIONS":
             return Response(status=204)
+
+        # SameSite=Strict — базовая защита cookie-сессии от CSRF. Дополнительно
+        # проверяем Origin для всех изменяющих запросов, пришедших по cookie.
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.cookies.get(session_cookie_name)
+            and not request.headers.get("Authorization", "").lower().startswith("bearer ")
+            and request.path not in {"/api/auth/login", "/api/auth/request-access"}
+        ):
+            origin = request.headers.get("Origin", "").rstrip("/")
+            if not origin or origin != request.host_url.rstrip("/"):
+                return jsonify({"error": "Запрос отклонён проверкой CSRF Origin.", "code": "csrf_rejected"}), 403
         return None
 
     def _extract_bearer_token() -> str:
         header = request.headers.get("Authorization", "")
         if header.lower().startswith("bearer "):
             return header[7:].strip()
-        return ""
+        # Browser session token is HttpOnly: JavaScript cannot read or copy it.
+        return request.cookies.get(session_cookie_name, "").strip()
 
     def _control_plane_forbidden():
         return (
@@ -735,13 +772,33 @@ def create_app(
             "bi-box-arrow-in-right",
             "primary",
         )
-        return jsonify({"user": user, "token": token})
+        response = jsonify({"user": user})
+        response.set_cookie(
+            session_cookie_name,
+            token,
+            max_age=14 * 24 * 60 * 60 if remember else 24 * 60 * 60,
+            httponly=True,
+            secure=_cookie_is_secure(),
+            samesite="Strict",
+            path="/",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/auth/logout")
     @require_auth()
     def api_logout():
         database.delete_session(g.current_token)
-        return jsonify({"ok": True})
+        response = jsonify({"ok": True})
+        response.delete_cookie(
+            session_cookie_name,
+            path="/",
+            secure=_cookie_is_secure(),
+            httponly=True,
+            samesite="Strict",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/api/auth/me")
     @require_auth()
@@ -771,7 +828,12 @@ def create_app(
         new_pw = str(payload.get("new_password", ""))
         if len(new_pw) < 8:
             return jsonify({"error": "Новый пароль должен быть не короче 8 символов"}), 400
-        ok = database.change_user_password(g.current_user["id"], old_pw, new_pw)
+        ok = database.change_user_password(
+            g.current_user["id"],
+            old_pw,
+            new_pw,
+            current_token=g.current_token,
+        )
         if not ok:
             return jsonify({"error": "Старый пароль введён неверно"}), 400
         database.log_admin_action(g.current_user["email"], "Сменил пароль своей учётной записи", "bi-key-fill", "warning")
