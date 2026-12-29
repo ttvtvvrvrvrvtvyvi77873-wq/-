@@ -414,7 +414,7 @@ class Database:
                 "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
                 ("manager", "Администратор", "Системная роль первоначальной настройки",
                  "index.html", json.dumps(["dashboard", "schedule", "analytics", "reports", "attendance",
-                 "people", "notifications", "profile"], ensure_ascii=False), 0),
+                 "people", "notifications", "profile", "roles"], ensure_ascii=False), 0),
             )
             for code in manager_permissions:
                 conn.execute(
