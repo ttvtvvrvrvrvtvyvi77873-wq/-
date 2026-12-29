@@ -448,6 +448,8 @@
     const resSelect = document.getElementById("cameraResolutionSelect");
     const logEl = document.getElementById("recognitionLog");
     const statusEl = document.getElementById("cameraStatus");
+    const voiceGreetingToggle = document.getElementById("voiceGreetingToggle");
+    const voiceGoodbyeToggle = document.getElementById("voiceGoodbyeToggle");
 
     let stream = null;
     let streamMode = "idle"; // "idle" | "desktop_app" | "server_opencv" | "browser"
@@ -466,7 +468,53 @@
     let currentResLabel = "HD";
     let lastLoggedMatchKey = "";
     let userStoppedManually = false;
+    const voicePresence = new Map();
     const logThumbUrls = new Map();
+
+    function speakEvent(phrase, enabled) {
+      if (!enabled || !("speechSynthesis" in window)) return;
+      try {
+        const utterance = new SpeechSynthesisUtterance(phrase);
+        utterance.lang = "ru-RU";
+        utterance.rate = 0.96;
+        const russianVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("ru"));
+        if (russianVoice) utterance.voice = russianVoice;
+        window.speechSynthesis.speak(utterance);
+      } catch (_) {}
+    }
+
+    function processVoicePresence(card) {
+      const now = Date.now();
+      if (card && card.matched && card.name) {
+        const name = String(card.name).trim();
+        const previous = voicePresence.get(name);
+        voicePresence.set(name, now);
+        if (!previous && voiceGreetingToggle && voiceGreetingToggle.checked) {
+          speakEvent("Здравствуйте, " + name, true);
+        }
+      }
+      for (const [name, lastSeen] of voicePresence.entries()) {
+        if (now - lastSeen >= 8000) {
+          voicePresence.delete(name);
+          if (voiceGoodbyeToggle && voiceGoodbyeToggle.checked) {
+            speakEvent("До свидания, " + name, true);
+          }
+        }
+      }
+    }
+
+    if (voiceGreetingToggle) {
+      voiceGreetingToggle.checked = localStorage.getItem("cerberus.voice.greeting") === "1";
+      voiceGreetingToggle.addEventListener("change", () => {
+        localStorage.setItem("cerberus.voice.greeting", voiceGreetingToggle.checked ? "1" : "0");
+      });
+    }
+    if (voiceGoodbyeToggle) {
+      voiceGoodbyeToggle.checked = localStorage.getItem("cerberus.voice.goodbye") === "1";
+      voiceGoodbyeToggle.addEventListener("change", () => {
+        localStorage.setItem("cerberus.voice.goodbye", voiceGoodbyeToggle.checked ? "1" : "0");
+      });
+    }
     const captureCanvas = document.createElement("canvas");
 
     function revokeFrameUrl() {
@@ -806,6 +854,7 @@
         captureCanvas.getContext("2d").drawImage(video, 0, 0);
         const camId = camIdSelect ? camIdSelect.value : "cam-1";
         const card = await API.recognizeCanvas(captureCanvas, camId, true, Boolean(manual));
+        processVoicePresence(card);
 
         const hasFace = card.status !== "no_face" && card.status !== "rate_limited";
         setText("faceCount", hasFace ? 1 : 0);
