@@ -1370,6 +1370,8 @@ def main() -> None:
 
         elif cmd == "list_accounts":
             emit({"event": "accounts_list", "items": shared_db.list_users()})
+        elif cmd == "list_roles":
+            emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
         elif cmd == "list_cameras":
             emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
@@ -1466,8 +1468,12 @@ def main() -> None:
         # --- 2. Подтверждение аккаунтов сайта и RBAC ---
         elif cmd == "approve_account":
             uid = int(req.get("id", 0))
-            role = str(req.get("role", "employee")).strip().lower()
-            updated = shared_db.approve_user(uid, role)
+            role = str(req.get("role", "")).strip().lower()
+            try:
+                updated = shared_db.approve_user(uid, role)
+            except ValueError as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+                updated = None
             if updated:
                 shared_db.log_admin_action(
                     "local-admin@control-plane",
@@ -1480,6 +1486,35 @@ def main() -> None:
             send_status()
             emit({"event": "accounts_list", "items": shared_db.list_users()})
             emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+
+        elif cmd == "upsert_role":
+            try:
+                role = shared_db.upsert_role(
+                    name=str(req.get("name", "")),
+                    label=str(req.get("label", "")),
+                    description=str(req.get("description", "")),
+                    landing=str(req.get("landing", "index.html")),
+                    pages=req.get("pages") or [],
+                    permissions=req.get("permissions") or [],
+                    self_scoped=bool(req.get("self_scoped", False)),
+                )
+                shared_db.log_admin_action("local-admin@control-plane", f"Создал/изменил роль «{role['label']}»", "bi-shield-lock", "success")
+                emit({"event": "toast", "kind": "success", "message": f"Роль «{role['label']}» сохранена"})
+            except Exception as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+            emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
+            emit({"event": "accounts_list", "items": shared_db.list_users()})
+
+        elif cmd == "delete_role":
+            name = str(req.get("name", "")).strip().lower()
+            try:
+                if not shared_db.delete_role(name):
+                    raise ValueError("Роль не найдена")
+                shared_db.log_admin_action("local-admin@control-plane", f"Удалил роль «{name}»", "bi-trash", "warning")
+                emit({"event": "toast", "kind": "success", "message": f"Роль «{name}» удалена"})
+            except Exception as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+            emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
         elif cmd == "block_account":
             uid = int(req.get("id", 0))
