@@ -795,6 +795,10 @@ class Database:
         clean = str(name or "").strip().lower()
         if not clean:
             raise ValueError("Имя роли пустое")
+        if permissions is not None and not isinstance(permissions, (list, tuple, set)):
+            raise ValueError("Разрешения должны быть переданы списком.")
+        if pages is not None and not isinstance(pages, (list, tuple, set)):
+            raise ValueError("Список страниц должен быть передан массивом.")
         if not clean.isascii() or not all(ch.isalnum() or ch in "_-" for ch in clean):
             raise ValueError("Код роли может содержать только латинские буквы, цифры, _ и -")
         clean_label = str(label or "").strip()
