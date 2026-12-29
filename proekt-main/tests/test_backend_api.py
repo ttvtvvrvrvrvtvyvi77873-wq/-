@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -819,3 +820,163 @@ def test_retention_settings_file_default_7_and_custom_31_days(tmp_path: Path) ->
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# 3. Усиленная безопасность сессий: хеширование, миграция, cookie, CSRF, HTTPS
+# ---------------------------------------------------------------------------
+
+
+def test_session_tokens_are_hashed_at_rest_and_password_change_revokes_other_sessions(tmp_path: Path) -> None:
+    db = Database(tmp_path / "session-security.db")
+    user = db.create_user(
+        "Мария", "Соколова", "session-security@example.test",
+        "InitialPass123!", role="manager", account_status="approved",
+    )
+    current_token = db.create_session(user["id"])
+    other_token = db.create_session(user["id"])
+
+    with sqlite3.connect(db.sqlite_path) as conn:
+        stored = {row[0] for row in conn.execute("SELECT token FROM sessions WHERE user_id = ?", (user["id"],))}
+    assert current_token not in stored
+    assert other_token not in stored
+    assert all(len(value) == 64 for value in stored)
+
+    assert db.change_user_password(
+        user["id"], "InitialPass123!", "UpdatedPass123!", current_token=current_token,
+    ) is True
+    assert db.authenticate_user(user["email"], "UpdatedPass123!") is not None
+    assert db.authenticate_user(user["email"], "InitialPass123!") is None
+    assert db.get_user_by_token(current_token) is not None
+    assert db.get_user_by_token(other_token) is None
+
+
+def test_existing_plaintext_session_tokens_are_migrated_once(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-sessions.db"
+    raw_token = "legacy-session-token-that-must-not-remain-in-the-database"
+    now = datetime.now().astimezone().isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                first_name TEXT NOT NULL, last_name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE, phone TEXT DEFAULT '',
+                role TEXT NOT NULL DEFAULT 'employee',
+                account_status TEXT NOT NULL DEFAULT 'approved',
+                requested_role TEXT NOT NULL DEFAULT 'employee',
+                linked_person_name TEXT DEFAULT '',
+                password_hash TEXT NOT NULL, created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE sessions (
+                token TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                revoked_reason TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO users
+            (id, first_name, last_name, email, phone, role, account_status,
+             requested_role, linked_person_name, password_hash, created_at)
+            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'manager',
+                    'approved', 'manager', '', ?, ?)""",
+            (hash_password("LegacyPass123!"), now),
+        )
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at, revoked_reason) VALUES (?, 1, ?, '2099-01-01T00:00:00+00:00', '')",
+            (raw_token, now),
+        )
+
+    db = Database(db_path)
+    assert db.get_user_by_token(raw_token)["email"] == "legacy@example.test"
+    with sqlite3.connect(db_path) as conn:
+        stored = conn.execute("SELECT token FROM sessions").fetchone()[0]
+        migration_count = conn.execute(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 'session_tokens_sha256_v1'"
+        ).fetchone()[0]
+    assert stored != raw_token
+    assert len(stored) == 64
+    assert migration_count == 1
+
+    # Повторный запуск Database не хеширует отпечаток повторно.
+    Database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT token FROM sessions").fetchone()[0] == stored
+
+
+def test_browser_login_uses_httponly_cookie_csrf_guard_and_logout(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    user = db.create_user(
+        "Анна", "Тестова", "cookie@example.test",
+        "CookiePass123!", role="manager", account_status="approved",
+    )
+    other_token = db.create_session(user["id"])
+    client = app.test_client()
+    origin = "http://127.0.0.1:5000"
+    base = {"base_url": origin}
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CookiePass123!", "remember": True},
+        **base,
+    )
+    assert login.status_code == 200
+    assert "token" not in login.get_json()
+    set_cookie = login.headers.get("Set-Cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "SameSite=Strict" in set_cookie
+    assert "Max-Age=1209600" in set_cookie
+
+    cookie_token = client.get_cookie("cerberus_session", domain="127.0.0.1")
+    assert cookie_token is not None
+    with sqlite3.connect(db.sqlite_path) as conn:
+        stored = conn.execute(
+            "SELECT token FROM sessions WHERE user_id = ?", (user["id"],)
+        ).fetchall()
+    assert all(row[0] != cookie_token.value for row in stored)
+
+    me = client.get("/api/auth/me", **base)
+    assert me.status_code == 200
+    assert me.get_json()["user"]["email"] == user["email"]
+
+    csrf = client.post(
+        "/api/auth/change-password",
+        json={"old_password": "CookiePass123!", "new_password": "ChangedPass123!"},
+        **base,
+    )
+    assert csrf.status_code == 403
+    assert csrf.get_json()["code"] == "csrf_rejected"
+
+    changed = client.post(
+        "/api/auth/change-password",
+        json={"old_password": "CookiePass123!", "new_password": "ChangedPass123!"},
+        headers={"Origin": origin},
+        **base,
+    )
+    assert changed.status_code == 200
+    assert db.get_user_by_token(other_token) is None
+    assert client.get("/api/auth/me", **base).status_code == 200
+
+    logout = client.post("/api/auth/logout", headers={"Origin": origin}, **base)
+    assert logout.status_code == 200
+    assert "Max-Age=0" in logout.headers.get("Set-Cookie", "")
+    assert client.get("/api/auth/me", **base).status_code == 401
+
+
+def test_https_enforcement_and_security_headers(tmp_path: Path, monkeypatch: Any) -> None:
+    pytest.importorskip("flask")
+    monkeypatch.setenv("CERBERUS_REQUIRE_HTTPS", "1")
+    app, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    insecure = client.get("/api/health", base_url="http://127.0.0.1:5000")
+    assert insecure.status_code == 426
+    assert insecure.get_json()["code"] == "https_required"
+
+    secure = client.get("/api/health", base_url="https://127.0.0.1:5000")
+    assert secure.status_code == 200
+    assert secure.headers.get("Strict-Transport-Security")
+    assert secure.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert secure.headers.get("X-Content-Type-Options") == "nosniff"
