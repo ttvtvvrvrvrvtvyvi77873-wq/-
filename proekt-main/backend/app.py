@@ -794,10 +794,10 @@ def create_app(
         summary = database.get_personal_attendance_summary(person_name)
         summary["role"] = g.current_user["role"]
         summary["role_label"] = g.current_user["role_label"]
-        return jsonify(summary)
+        return jsonify({"summary": summary, **summary})
 
     @app.get("/api/dashboard")
-    @require_auth()
+    @require_auth(permission="dashboard:read")
     def api_dashboard():
         user = g.current_user
         if user.get("self_scoped"):
@@ -1354,6 +1354,7 @@ def create_app(
         return jsonify({"events": events[:25]})
 
     @app.get("/api/cameras")
+    @app.get("/api/cameras/grid")
     @require_auth(permission="camera:view")
     def api_cameras_grid():
         grid = ml_service.get_cameras_grid()

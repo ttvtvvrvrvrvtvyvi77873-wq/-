@@ -655,6 +655,9 @@ class Database:
                 for r in rows
             ]
 
+    def add_camera(self, name: str, zone: str = "Главный вход", source: str = "0", active: bool = True) -> Dict[str, Any]:
+        return self.upsert_camera(name=name, zone=zone, source=source, active=active)
+
     def upsert_camera(
         self,
         name: str,

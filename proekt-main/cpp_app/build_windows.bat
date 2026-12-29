@@ -13,7 +13,7 @@ set "ICO_FILE=%SCRIPT_DIR%assets\cerberus.ico"
 set "RC_FILE=%SCRIPT_DIR%assets\app_icon.rc"
 set "RES_FILE=%SCRIPT_DIR%assets\app_icon.res"
 
-echo [1/5] Locating real Python and pre-installing FaceID + Web libraries...
+echo [1/5] Locating real Python and pre-installing Cerberus libraries...
 set "PY_CMD="
 set "PY_ARGS="
 
@@ -100,7 +100,7 @@ echo     [OK] Yandex Cloud YDB SDK installed successfully!
 
 :GEN_ICON
 echo.
-echo [2/5] Generating FaceID icon (cerberus.ico)...
+echo [2/5] Generating Cerberus icon (cerberus.ico)...
 "%PY_CMD%" %PY_ARGS% "%SCRIPT_DIR%scripts\generate_icon.py" "%ICO_FILE%"
 goto :FIND_COMPILER
 
@@ -242,13 +242,13 @@ goto :MAKE_SHORTCUT
 :MAKE_SHORTCUT
 echo.
 echo [4/5] Build succeeded: %OUT_EXE%
-echo [5/5] Creating Desktop shortcut "Cerberus FaceID"...
+echo [5/5] Creating Desktop shortcut "Cerberus"...
 cscript //nologo "%SCRIPT_DIR%scripts\create_shortcut.vbs" "%OUT_EXE%" "%REPO_ROOT%"
 
 echo.
 echo ==============================================================
 echo   DONE! OpenCV + Cerberus.exe are ready.
-echo   Double-click "Cerberus FaceID" on your Desktop!
+echo   Double-click "Cerberus" on your Desktop!
 echo ==============================================================
 pause
 exit /b 0
