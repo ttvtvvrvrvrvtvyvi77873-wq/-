@@ -50,7 +50,7 @@ from modules.database import (
     CloudDBConfig,
     create_local_backup,
     list_local_backups,
-    test_cloud_connection,
+    test_cloud_connection as check_cloud_connection,
 )
 from modules.monitoring import collect_system_health
 from modules.recognition import PresenceTracker
@@ -70,7 +70,7 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
 def test_scrypt_password_hashing_and_verification() -> None:
@@ -121,6 +121,9 @@ def test_db_people_attendance_personal_summary_and_cameras(tmp_path: Path) -> No
     db = Database(tmp_path / "test.db")
     person = db.upsert_person("Константин", "Петров", group_name="Цех №1", email="k@factory.ru")
     assert person["full_name"] == "Константин Петров"
+    # Фиксируем ожидаемое время для тестовой группы, не полагаясь на шаблон категории.
+    employee_days = db.get_schedule_for_group("Сотрудники")["days"]
+    db.upsert_schedule("Цех №1", employee_days, category="employee", configured=True)
 
     early = db.record_attendance(
         "Константин Петров",
@@ -189,9 +192,9 @@ def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
     assert st2["FACECORE_HMAC_KEY"].startswith("••••••••")
 
     # 4. Облачная БД (SQLite по умолчанию + проверка незаполненного Yandex YDB)
-    sqlite_res = test_cloud_connection(CloudDBConfig(backend="sqlite", sqlite_path=tmp_path / "local.db"))
+    sqlite_res = check_cloud_connection(CloudDBConfig(backend="sqlite", sqlite_path=tmp_path / "local.db"))
     assert sqlite_res["ok"] is True
-    ydb_res = test_cloud_connection(CloudDBConfig(backend="yandex_ydb", sqlite_path=tmp_path / "local.db"))
+    ydb_res = check_cloud_connection(CloudDBConfig(backend="yandex_ydb", sqlite_path=tmp_path / "local.db"))
     assert ydb_res["ok"] is False
 
     # 5. Бэкап и мониторинг здоровья
