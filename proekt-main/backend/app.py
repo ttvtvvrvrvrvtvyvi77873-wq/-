@@ -542,7 +542,10 @@ def create_app(
                         ),
                         401,
                     )
-                if permission and permission not in set(user.get("permissions") or []):
+                granted = set(user.get("permissions") or [])
+                if permission and permission not in granted and not (
+                    permission == "dashboard:read" and "dashboard:self" in granted
+                ):
                     return (
                         jsonify(
                             {
