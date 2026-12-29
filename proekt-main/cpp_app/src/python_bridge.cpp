@@ -111,7 +111,7 @@ bool PythonBridge::start_worker(EventCallback on_event) {
     std::wstring exe_w = utf8_to_wide_local(python_exe_);
     std::wstring cmd = quote_win_arg(exe_w);
     if (is_py_launcher) {
-        cmd += L" -3";
+        cmd += L" -3.11";
     }
     cmd += L" -u " + quote_win_arg(worker_py.wstring());
 
