@@ -19,7 +19,6 @@ Flask умеет принимать HTTP-запросы от браузера, �
 from __future__ import annotations
 
 import base64
-import hashlib
 import logging
 import sys
 import threading
@@ -310,18 +309,14 @@ class MLService:
                     int(box_data["x"]), int(box_data["y"]),
                     int(box_data["w"]), int(box_data["h"]),
                 )
-                x, y, w, h = face_box.to_tuple()
-                face_crop = frame[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]
-                crop_key = hashlib.sha256(face_crop.tobytes()).hexdigest() if face_crop.size else ""
             except (KeyError, TypeError, ValueError):
                 face_box = None
-                crop_key = ""
-            cache_key = (camera_id, crop_key or str(match_dict.get("name", "")))
+            cache_key = (camera_id, str(match_dict.get("name", "")))
             now_mono = time.monotonic()
             with self._emotion_lock:
                 cached = self._emotion_cache.get(cache_key)
                 cached_at = self._emotion_cache_ts.get(cache_key, 0.0)
-                if cached is not None and now_mono - cached_at < 2.0:
+                if cached is not None and now_mono - cached_at < 1.5:
                     emotion_obj = cached
                 else:
                     emotion_obj = analyze_emotion(
