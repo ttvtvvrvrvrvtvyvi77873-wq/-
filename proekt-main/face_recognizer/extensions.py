@@ -37,7 +37,7 @@ import numpy as np
 
 from .config import DB_SCHEMA_VERSION, DEFAULT_MODEL
 from .core import (
-    DeepFace,
+    get_deepface,
     FaceDatabase,
     ImageInput,
     MatchResult,
@@ -128,7 +128,11 @@ def _get_eye_cascade() -> cv2.CascadeClassifier:
     return _EYE_CASCADE
 
 
-def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResult:
+def analyze_emotion(
+    image: ImageInput,
+    camera_id: str = "cam-0",
+    face_box: Optional[Any] = None,
+) -> EmotionResult:
     """
     Определяет доминирующую эмоцию человека через `DeepFace.analyze(actions=['emotion'])`.
 
@@ -139,25 +143,20 @@ def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResul
     """
     try:
         bgr = _load_bgr_image(image)
-        det = detect_face(bgr, camera_id=camera_id)
-        if not det.found:
-            return EmotionResult(
-                dominant_emotion="unknown",
-                camera_id=camera_id,
-                available=False,
-                error="Лицо не найдено",
-            )
-        if DeepFace is None:
-            return EmotionResult(
-                dominant_emotion="unknown",
-                scores={},
-                camera_id=camera_id,
-                available=False,
-                error="Модуль анализа эмоций не установлен. Установите опциональную зависимость из requirements-emotion.txt.",
-            )
+        if face_box is None:
+            det = detect_face(bgr, camera_id=camera_id)
+            if not det.found:
+                return EmotionResult(
+                    dominant_emotion="unknown",
+                    camera_id=camera_id,
+                    available=False,
+                    error="Лицо не найдено",
+                )
+            face_box = det.faces[0]
 
-        crop = _crop_face_region(bgr, det.faces[0])
-        analysis = DeepFace.analyze(
+        crop = _crop_face_region(bgr, face_box)
+        deepface = get_deepface()
+        analysis = deepface.analyze(
             img_path=crop,
             actions=["emotion"],
             detector_backend="skip",
