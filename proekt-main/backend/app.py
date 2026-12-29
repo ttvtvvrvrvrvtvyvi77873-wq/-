@@ -792,7 +792,7 @@ def create_app(
         response = jsonify({"user": user})
         response.set_cookie(
             session_cookie_name, token,
-            max_age=14 * 24 * 60 * 60 if remember else 24 * 60 * 60,
+            max_age=14 * 24 * 60 * 60 if remember else None,
             httponly=True, secure=_cookie_is_secure(), samesite="Strict", path="/",
         )
         response.headers["Cache-Control"] = "no-store"
