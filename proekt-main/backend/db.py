@@ -631,10 +631,13 @@ class Database:
                     (key, attempts, started.isoformat(), blocked_until),
                 )
 
-    def clear_login_failures(self, email: str, client_ip: str) -> None:
-        keys = self._login_attempt_keys(email, client_ip)
+    def clear_login_failures(self, email: str, client_ip: str, include_ip: bool = True) -> None:
+        email_key, ip_key = self._login_attempt_keys(email, client_ip)
         with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key IN (?, ?)", keys)
+            if include_ip:
+                conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key IN (?, ?)", (email_key, ip_key))
+            else:
+                conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key = ?", (email_key,))
 
     def authenticate_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
         clean_email = email.strip().lower()
