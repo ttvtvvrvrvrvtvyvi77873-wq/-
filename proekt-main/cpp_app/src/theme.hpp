@@ -64,10 +64,10 @@ inline ThemeMode parse_theme(const std::string& raw) {
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
-    if (lower == "dark" || lower == "1" || lower == "true") {
-        return ThemeMode::Dark;
+    if (lower == "light" || lower == "0" || lower == "false") {
+        return ThemeMode::Light;
     }
-    return ThemeMode::Light;
+    return ThemeMode::Dark;
 }
 
 inline ThemeMode toggle_theme_mode(ThemeMode mode) {
@@ -78,29 +78,29 @@ inline ThemePalette get_theme_palette(ThemeMode mode) {
     if (mode == ThemeMode::Dark) {
         return ThemePalette{
             ThemeMode::Dark,
-            {17, 19, 24},     // window_bg      (#111318)
-            {20, 22, 28},     // titlebar_bg    (#14161c)
-            {26, 28, 35},     // sidebar_bg     (#1a1c23)
-            {25, 28, 36},     // card_bg        (#191c24)
-            {34, 38, 49},     // card_hover     (#222631)
-            {28, 35, 52},     // card_selected  (#1c2334)
-            {42, 47, 60},     // border         (#2a2f3c)
-            {82, 132, 238},   // border_active  (#5284ee)
-            {242, 245, 250},  // text_primary   (#f2f5fa)
-            {138, 146, 166},  // text_muted     (#8a92a6)
-            {156, 158, 254},  // brand_badge    (#9c9efe - как бейдж IN)
-            {20, 22, 32},     // brand_text     (#141620)
-            {72, 126, 240},   // accent         (#487ef0)
-            {96, 146, 248},   // accent_hover   (#6092f8)
-            {255, 255, 255},  // accent_text
-            {116, 198, 92},   // tag_green      (#74c65c)
-            {94, 156, 246},   // tag_blue       (#5e9cf6)
-            {226, 178, 72},   // tag_amber      (#e2b248)
-            {52, 211, 153},   // success        (#34d399)
-            {245, 191, 66},   // warning        (#f5bf42)
-            {239, 98, 98},    // danger         (#ef6262)
-            {13, 15, 20},     // log_bg         (#0d0f14)
-            {206, 214, 230},  // log_text       (#ced6e6)
+            {4, 10, 24},      // window_bg      (#040a18)
+            {5, 14, 32},      // titlebar_bg    (#050e20)
+            {4, 12, 28},      // sidebar_bg     (#040c1c)
+            {8, 22, 46},      // card_bg        (#08162e)
+            {12, 36, 68},     // card_hover     (#0c2444)
+            {10, 40, 78},     // card_selected  (#0a284e)
+            {36, 92, 140},    // border         (#245c8c)
+            {62, 197, 255},   // border_active  (#3ec5ff)
+            {215, 236, 255},  // text_primary   (#d7ecff)
+            {120, 164, 196},  // text_muted     (#78a4c4)
+            {18, 70, 120},    // brand_badge    (#124678)
+            {190, 236, 255},  // brand_text     (#beecff)
+            {28, 130, 210},   // accent         (#1c82d2)
+            {70, 190, 255},   // accent_hover   (#46beff)
+            {232, 247, 255},  // accent_text
+            {80, 210, 170},   // tag_green
+            {62, 197, 255},   // tag_blue
+            {226, 178, 72},   // tag_amber
+            {52, 211, 153},   // success
+            {245, 191, 66},   // warning
+            {255, 90, 106},   // danger
+            {3, 8, 18},       // log_bg
+            {176, 220, 245},  // log_text
             true,
         };
     }

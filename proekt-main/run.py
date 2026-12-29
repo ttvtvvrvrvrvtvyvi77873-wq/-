@@ -63,9 +63,9 @@ def main() -> None:
 
     print("\n" + "=" * 64)
     print(f"Cerberus запущен! Откройте в браузере: http://{host}:{port}/")
-    print(f"📁 Папка фронтенда: {cfg.frontend_dir} ({'найдена' if cfg.frontend_dir.exists() else 'НЕ НАЙДЕНА!'})")
-    print(f"🗄️  База данных:     {cfg.db_backend.upper()} ({cfg.sqlite_path})")
-    print(f"🔐 Шифрование лиц:  {'AES-256-GCM (включено)' if cfg.use_aes_encryption else 'JSON (задайте FACECORE_AES_KEY в .env для 152-ФЗ)'}")
+    print(f"Папка фронтенда: {cfg.frontend_dir} ({'найдена' if cfg.frontend_dir.exists() else 'НЕ НАЙДЕНА!'})")
+    print(f"База данных:     {cfg.db_backend.upper()} ({cfg.sqlite_path})")
+    print(f"Шифрование лиц:  {'AES-256-GCM (включено)' if cfg.use_aes_encryption else 'JSON (задайте FACECORE_AES_KEY в .env для 152-ФЗ)'}")
     print("=" * 64 + "\n")
 
     app.run(host=host, port=port, debug=cfg.debug)

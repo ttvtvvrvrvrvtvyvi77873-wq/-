@@ -329,7 +329,7 @@ class CerberusDesktopApp:
 
         tk.Button(
             bottom_bar,
-            text="📁 Добавить человека из фото",
+            text="Добавить человека из фото",
             command=self.add_person_from_file,
             bg="#0ea5e9",
             fg="#ffffff",
@@ -359,7 +359,7 @@ class CerberusDesktopApp:
 
         # Вкладка 1: Живой лог событий
         tab_log = tk.Frame(self.notebook, bg="#ffffff", padx=8, pady=8)
-        self.notebook.add(tab_log, text="📋 События (Live)")
+        self.notebook.add(tab_log, text="События (Live)")
 
         cols = ("time", "name", "status", "conf", "emo")
         self.log_tree = ttk.Treeview(tab_log, columns=cols, show="headings", height=18)
@@ -379,7 +379,7 @@ class CerberusDesktopApp:
         log_btns.pack(fill=tk.X)
         tk.Button(
             log_btns,
-            text="📊 Показать путь к Excel CSV",
+            text="Показать путь к Excel CSV",
             command=self._show_csv_path,
             bg="#f1f5f9",
             relief=tk.GROOVE,
@@ -399,7 +399,7 @@ class CerberusDesktopApp:
 
         # Вкладка 2: База людей (faces_db.json)
         tab_people = tk.Frame(self.notebook, bg="#ffffff", padx=8, pady=8)
-        self.notebook.add(tab_people, text="👥 База людей")
+        self.notebook.add(tab_people, text="База людей")
 
         self.people_tree = ttk.Treeview(tab_people, columns=("name", "refs"), show="headings", height=18)
         self.people_tree.heading("name", text="ФИО в базе ML")
@@ -422,7 +422,7 @@ class CerberusDesktopApp:
         ).pack(side=tk.LEFT, padx=(0, 6))
         tk.Button(
             p_btns,
-            text="🗑 Удалить выбранного",
+            text="Удалить выбранного",
             command=self.delete_selected_person,
             bg="#dc2626",
             fg="#ffffff",
