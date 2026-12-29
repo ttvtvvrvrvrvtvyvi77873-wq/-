@@ -19,6 +19,7 @@ Flask умеет принимать HTTP-запросы от браузера, �
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import sys
 import threading
@@ -107,8 +108,8 @@ class MLService:
         self.config = config
         self.db = db
         self._emotion_lock = threading.Lock()
-        self._emotion_cache: Dict[str, Any] = {}
-        self._emotion_cache_ts: Dict[str, float] = {}
+        self._emotion_cache: Dict[tuple[str, str], Any] = {}
+        self._emotion_cache_ts: Dict[tuple[str, str], float] = {}
 
         # 1. Загружаем базу векторов лиц (зашифрованную, если задан AES-ключ, иначе JSON)
         self.faces_db = self._load_faces_db()
@@ -299,17 +300,40 @@ class MLService:
 
         # Эмоции анализируются независимо от with_extras: этот флаг оставлен
         # только для тяжёлых дополнительных проверок. Кэш ограничивает ML-нагрузку.
-        if rec_cfg.get("emotion_detect", True) and match_dict["status"] in {"matched", "unknown"}:
+        # Эмоции оцениваются только для уже идентифицированного лица. DeepFace
+        # получает готовый bbox ArcFace/ReID, поэтому повторная детекция не нужна.
+        if rec_cfg.get("emotion_detect", True) and match_dict["status"] == "matched":
+            box_data = match_dict.get("box") or {}
+            try:
+                from face_recognizer import FaceBox
+                face_box = FaceBox(
+                    int(box_data["x"]), int(box_data["y"]),
+                    int(box_data["w"]), int(box_data["h"]),
+                )
+                x, y, w, h = face_box.to_tuple()
+                face_crop = frame[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]
+                crop_key = hashlib.sha256(face_crop.tobytes()).hexdigest() if face_crop.size else ""
+            except (KeyError, TypeError, ValueError):
+                face_box = None
+                crop_key = ""
+            cache_key = (camera_id, crop_key or str(match_dict.get("name", "")))
             now_mono = time.monotonic()
             with self._emotion_lock:
-                cached = self._emotion_cache.get(camera_id)
-                cached_at = self._emotion_cache_ts.get(camera_id, 0.0)
+                cached = self._emotion_cache.get(cache_key)
+                cached_at = self._emotion_cache_ts.get(cache_key, 0.0)
                 if cached is not None and now_mono - cached_at < 2.0:
                     emotion_obj = cached
                 else:
-                    emotion_obj = analyze_emotion(frame, camera_id=camera_id)
-                    self._emotion_cache[camera_id] = emotion_obj
-                    self._emotion_cache_ts[camera_id] = now_mono
+                    emotion_obj = analyze_emotion(
+                        frame, camera_id=camera_id, face_box=face_box
+                    )
+                    self._emotion_cache[cache_key] = emotion_obj
+                    self._emotion_cache_ts[cache_key] = now_mono
+                # Ограничиваем память кэша при большом количестве камер/лиц.
+                if len(self._emotion_cache) > 128:
+                    oldest = min(self._emotion_cache_ts, key=self._emotion_cache_ts.get)
+                    self._emotion_cache.pop(oldest, None)
+                    self._emotion_cache_ts.pop(oldest, None)
 
         if with_extras and match_dict["status"] in {"matched", "unknown"}:
             if rec_cfg.get("liveness_check"):
