@@ -101,3 +101,48 @@ a { color: #8fd9ff; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: #050c18; }
 ::-webkit-scrollbar-thumb { background: #1a5f96; border-radius: 8px; }
+
+
+/* Polished interaction states */
+.dropdown-menu {
+  opacity: 0;
+  transform: translateY(8px) scale(.985);
+  transform-origin: top center;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.dropdown-menu.show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.modal.fade .modal-dialog {
+  transform: translateY(12px) scale(.99);
+  transition: transform .22s ease-out;
+}
+.modal.show .modal-dialog { transform: none; }
+.sidebar-link { position: relative; overflow: hidden; }
+.sidebar-link::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: #54d5ff;
+  opacity: 0;
+  box-shadow: 0 0 12px #3ec5ff;
+  transition: opacity .2s ease;
+}
+.sidebar-link.active::before { opacity: 1; }
+.btn:focus-visible, a:focus-visible, .form-control:focus-visible,
+.form-select:focus-visible {
+  outline: 2px solid #75dcff;
+  outline-offset: 3px;
+}
+::selection { color: #fff; background: rgba(31, 145, 220, .55); }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
