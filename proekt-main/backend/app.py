@@ -481,6 +481,20 @@ def create_app(
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        if (
+            response.status_code == 401
+            and request.cookies.get(session_cookie_name)
+            and not request.headers.get("Authorization", "").lower().startswith("bearer ")
+        ):
+            response.delete_cookie(
+                session_cookie_name,
+                path="/",
+                secure=_cookie_is_secure(),
+                httponly=True,
+                samesite="Strict",
+            )
         if _request_is_secure():
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
