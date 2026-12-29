@@ -27,3 +27,17 @@ jobs:
           python -m pip install pytest flask psutil cryptography numpy==1.26.4 opencv-python-headless==4.10.0.84 pillow==10.4.0
       - name: Run backend integration and module tests
         run: python -m pytest -v tests
+      - name: Package the application folder
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: .
+        run: |
+          zip -r cerberus-project-main.zip proekt-main \
+            -x '*/__pycache__/*' '*.pyc' '*/.pytest_cache/*'
+      - name: Upload one-folder project package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cerberus-project-main
+          path: cerberus-project-main.zip
+          if-no-files-found: error
+          retention-days: 30
