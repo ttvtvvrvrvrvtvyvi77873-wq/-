@@ -1,3 +1,28 @@
-
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Local databases and runtime data
+*.db
+*.sqlite
+*.sqlite3
+proekt-main/backend/data/
+proekt-main/desktop_data/
+
+# Build output
+Cerberus.exe
+proekt-main/cpp_app/build/
+proekt-main/cpp_app/assets/*.res

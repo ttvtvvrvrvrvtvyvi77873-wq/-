@@ -29,26 +29,26 @@ if /i not "%OS%"=="Windows_NT" (
   exit /b 1
 )
 
-set "PYTHON_CMD="
+set "PYTHON_EXE="
 where py.exe >nul 2>&1
 if not errorlevel 1 (
   py -3.11 -c "import sys; raise SystemExit(0 if sys.version_info[:2]==(3,11) else 1)" >nul 2>&1
-  if not errorlevel 1 set "PYTHON_CMD=py -3.11"
+  if not errorlevel 1 for /f "delims=" %%P in ('py -3.11 -c "import sys; print(sys.executable)"') do set "PYTHON_EXE=%%P"
 )
 
-if not defined PYTHON_CMD (
+if not defined PYTHON_EXE (
   for /f "delims=" %%P in ('where python.exe 2^>nul') do (
     "%%P" -c "import sys; raise SystemExit(0 if sys.version_info[:2]==(3,11) else 1)" >nul 2>&1
-    if not errorlevel 1 if not defined PYTHON_CMD set "PYTHON_CMD=%%P"
+    if not errorlevel 1 if not defined PYTHON_EXE set "PYTHON_EXE=%%P"
   )
 )
 
-if not defined PYTHON_CMD if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
+if not defined PYTHON_EXE if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
   "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info[:2]==(3,11) else 1)" >nul 2>&1
-  if not errorlevel 1 set "PYTHON_CMD=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
+  if not errorlevel 1 set "PYTHON_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
 )
 
-if not defined PYTHON_CMD (
+if not defined PYTHON_EXE (
   echo [ОШИБКА] Python 3.11 x64 не найден.
   echo Установите Python 3.11 x64 с https://www.python.org/downloads/
   echo При установке включите Python Launcher и Add Python to PATH.
@@ -56,10 +56,10 @@ if not defined PYTHON_CMD (
   exit /b 1
 )
 
-echo [1/5] Python найден: %PYTHON_CMD%
+echo [1/5] Python найден: "%PYTHON_EXE%"
 if not exist ".venv\Scripts\python.exe" (
   echo [2/5] Создание виртуального окружения...
-  %PYTHON_CMD% -m venv .venv
+  "%PYTHON_EXE%" -m venv .venv
   if errorlevel 1 goto :FAIL
 ) else (
   echo [2/5] Используется существующее окружение .venv

@@ -87,8 +87,9 @@ set "PY_ARGS="
 if not errorlevel 1 (
     echo     [OK] OpenCV, NumPy, Pillow and Flask are already installed!
     goto :CHECK_YDB
-if /i not "%DB_BACKEND%"=="yandex_ydb" goto :GEN_ICON
 )
+
+if /i not "%DB_BACKEND%"=="yandex_ydb" goto :GEN_ICON
 
 echo     Installing required runtime: OpenCV + ONNX + DeepFace + CPU TensorFlow + voice...
 echo     (TensorFlow is large; this is performed once by the builder.)
