@@ -89,7 +89,6 @@ if not errorlevel 1 (
     goto :CHECK_YDB
 )
 
-if /i not "%DB_BACKEND%"=="yandex_ydb" goto :GEN_ICON
 
 echo     Installing required runtime: OpenCV + ONNX + DeepFace + CPU TensorFlow + voice...
 echo     (TensorFlow is large; this is performed once by the builder.)
@@ -106,6 +105,8 @@ if errorlevel 1 (
     exit /b 1
 )
 echo     [OK] DeepFace, TensorFlow, ONNX and Cerberus runtime dependencies are ready.
+
+if /i not "%DB_BACKEND%"=="yandex_ydb" goto :GEN_ICON
 
 :CHECK_YDB
 "%PY_CMD%" %PY_ARGS% -c "import ydb, ydb.iam, jwt, cryptography" >nul 2>&1
