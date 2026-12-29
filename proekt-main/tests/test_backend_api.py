@@ -1117,5 +1117,5 @@ def test_public_access_request_cannot_choose_another_person_attendance_identity(
         },
     )
     assert response.status_code == 201
-    user = db.list_users()[0]
+    user = next(u for u in db.list_users() if u["email"] == "new-employee@example.test")
     assert user["linked_person_name"] == "Новый Сотрудник"
