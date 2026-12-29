@@ -803,6 +803,10 @@ class Database:
         clean = str(name or "").strip().lower()
         if not clean:
             raise ValueError("Имя роли пустое")
+        if not all(ch.isalnum() or ch in "_-" for ch in clean):
+            raise ValueError("Код роли может содержать только латинские буквы, цифры, _ и -")
+        if clean == "manager" and permissions is not None and "roles:manage" not in set(permissions):
+            raise ValueError("Нельзя лишить базовую роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
