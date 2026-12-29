@@ -808,11 +808,24 @@ class Database:
         clean = str(name or "").strip().lower()
         if not clean:
             raise ValueError("Имя роли пустое")
-        if not all(ch.isalnum() or ch in "_-" for ch in clean):
+        if not all(ch.isalnum() or ch in "_-" for ch in clean) or not clean.isascii():
             raise ValueError("Код роли может содержать только латинские буквы, цифры, _ и -")
-        if clean == "manager" and permissions is not None and "roles:manage" not in set(permissions):
+        clean_label = str(label or "").strip()
+        if not clean_label:
+            raise ValueError("Укажите отображаемое название роли.")
+        if len(clean_label) > 80:
+            raise ValueError("Название роли слишком длинное (макс. 80 символов).")
+        normalized_permissions = list(dict.fromkeys(str(code).strip() for code in (permissions or []) if str(code).strip()))
+        if permissions is not None and any(len(code) > 100 for code in normalized_permissions):
+            raise ValueError("Некорректный код разрешения.")
+        if clean == "manager" and permissions is not None and "roles:manage" not in normalized_permissions:
             raise ValueError("Нельзя лишить базовую роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
+            if permissions is not None:
+                allowed = {str(row["code"]) for row in conn.execute("SELECT code FROM permissions").fetchall()}
+                unknown = sorted(set(normalized_permissions) - allowed)
+                if unknown:
+                    raise ValueError("Неизвестные разрешения: " + ", ".join(unknown))
             conn.execute(
                 """
                 INSERT INTO roles (name, label, description, landing, pages_json, self_scoped)
@@ -826,7 +839,7 @@ class Database:
                 """,
                 (
                     clean,
-                    label.strip() or clean,
+                    clean_label,
                     description.strip(),
                     landing.strip() or "index.html",
                     json.dumps(list(pages or []), ensure_ascii=False),
@@ -834,10 +847,8 @@ class Database:
                 ),
             )
             if permissions is not None:
-                for code in permissions:
-                    conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
                 conn.execute("DELETE FROM role_permissions WHERE role_name = ?", (clean,))
-                for code in permissions:
+                for code in normalized_permissions:
                     conn.execute(
                         "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
                         (clean, code),
