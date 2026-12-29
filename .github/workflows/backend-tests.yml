@@ -2,13 +2,9 @@ name: Cerberus backend tests
 
 on:
   push:
-    branches:
-      - main
-      - feature/dynamic-rbac
   pull_request:
     branches:
       - main
-      - feature/dynamic-rbac
 
 jobs:
   backend-tests:
