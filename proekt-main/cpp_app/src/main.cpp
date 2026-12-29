@@ -2143,7 +2143,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "create_role") {
         FormDialogData d;
         d.title = L"Создать или изменить роль";
-        d.subtitle = L"Код роли — латиница/цифры/_/-. Права указывайте через запятую.";
+        d.subtitle = L"Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all/read_self/export/checkout, people:read, camera:view/recognize, notifications:read, profile:self, roles:manage.";
         d.label1 = L"Системный код роли:";
         d.label2 = L"Отображаемое название:";
         d.label3 = L"Права (через запятую):";
