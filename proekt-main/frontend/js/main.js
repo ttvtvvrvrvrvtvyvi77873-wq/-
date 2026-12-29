@@ -20,6 +20,7 @@
     { page: "reports", href: "reports.html", icon: "bi-file-earmark-bar-graph-fill", label: "Отчёты" },
     { page: "notifications", href: "notifications.html", icon: "bi-bell-fill", label: "Уведомления" },
     { page: "profile", href: "profile.html", icon: "bi-person-badge-fill", label: "Мой профиль" },
+    { page: "roles", href: "roles.html", icon: "bi-shield-lock-fill", label: "Роли и права" },
   ];
 
   const PAGE_TITLES = {
@@ -32,6 +33,7 @@
     reports: "Отчёты",
     notifications: "Уведомления",
     profile: "Мой профиль и пароль",
+    roles: "Управление ролями и разрешениями",
     settings: "Консоль администратора (Control Plane)",
   };
 
