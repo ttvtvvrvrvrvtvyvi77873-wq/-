@@ -420,8 +420,13 @@ class Database:
                 ["dashboard", "attendance", "profile"], True),
         }
         for name, (label, description, permissions, pages, self_scoped) in legacy_roles.items():
+            # Начальные роли создаются только один раз. Не восстанавливаем удалённые
+            # администратором разрешения при каждом следующем запуске приложения.
+            exists = conn.execute("SELECT 1 FROM roles WHERE name = ?", (name,)).fetchone()
+            if exists:
+                continue
             conn.execute(
-                "INSERT OR IGNORE INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
                 (name, label, description, "index.html", json.dumps(pages, ensure_ascii=False), int(self_scoped)),
             )
             for code in permissions:
