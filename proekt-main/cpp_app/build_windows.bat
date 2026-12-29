@@ -71,7 +71,7 @@ if not errorlevel 1 (
 
 echo     Installing required runtime: OpenCV + ONNX + DeepFace + CPU TensorFlow + voice...
 echo     (TensorFlow is large; this is performed once by the builder.)
-set "CERBERUS_PKGS=opencv-python==4.10.0.84 numpy==1.26.4 pillow==10.4.0 flask==3.0.3 psutil==6.0.0 insightface==0.7.3 onnxruntime==1.19.2 deepface==0.0.93 tensorflow==2.16.2 tf-keras==2.16.0 pyttsx3==2.98"
+set "CERBERUS_PKGS=opencv-python==4.10.0.84 numpy==1.26.4 pillow==10.4.0 flask==3.0.3 psutil==6.0.0 onnxruntime==1.19.2 deepface==0.0.93 tensorflow==2.16.2 tf-keras==2.16.0 pyttsx3==2.98"
 "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --only-binary=:all: --disable-pip-version-check %CERBERUS_PKGS%
 if errorlevel 1 (
     echo     [info] Retrying without strict binary-only filter...
