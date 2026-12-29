@@ -1024,3 +1024,98 @@ def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
     )
     assert success.status_code == 200
     assert "token" not in success.get_json()
+
+
+
+# ---------------------------------------------------------------------------
+# 4. Regression tests: dynamic permission scopes must override role metadata
+# ---------------------------------------------------------------------------
+
+
+def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    db.record_attendance("Alice Example", event_dt=datetime(2026, 1, 5, 8, 15))
+    db.record_attendance("Bob Example", event_dt=datetime(2026, 1, 5, 8, 45))
+
+    # self_scoped=False не должен расширять read_self до доступа ко всему журналу.
+    db.upsert_role(
+        "self_reader", "Личный просмотр", pages=["dashboard", "attendance", "profile"],
+        permissions=["dashboard:self", "attendance:read_self", "attendance:export", "profile:self"],
+        self_scoped=False,
+    )
+    alice = db.create_user(
+        "Alice", "Example", "alice@example.test", "AlicePass123!",
+        role="self_reader", account_status="approved", linked_person_name="Alice Example",
+    )
+    alice_headers = {"Authorization": "Bearer " + db.create_session(alice["id"])}
+    client = app.test_client()
+
+    journal = client.get("/api/attendance", headers=alice_headers)
+    assert journal.status_code == 200
+    assert {row["name"] for row in journal.get_json()["items"]} == {"Alice Example"}
+    assert journal.get_json()["self_scoped"] is True
+
+    dashboard = client.get("/api/dashboard", headers=alice_headers)
+    assert dashboard.status_code == 200
+    assert dashboard.get_json()["mode"] == "self"
+
+    exported = client.get("/api/attendance/export", headers=alice_headers)
+    assert exported.status_code == 200
+    export_text = exported.get_data(as_text=True)
+    assert "Alice Example" in export_text
+    assert "Bob Example" not in export_text
+
+    # self_scoped=True не должен урезать роль с явным attendance:read_all.
+    db.upsert_role(
+        "org_reader", "Общий просмотр", pages=["dashboard", "attendance"],
+        permissions=["dashboard:read", "attendance:read_all", "attendance:export"],
+        self_scoped=True,
+    )
+    manager = db.create_user(
+        "Carol", "Manager", "carol@example.test", "CarolPass123!",
+        role="org_reader", account_status="approved",
+    )
+    manager_headers = {"Authorization": "Bearer " + db.create_session(manager["id"])}
+    all_rows = client.get("/api/attendance", headers=manager_headers)
+    assert all_rows.status_code == 200
+    assert {row["name"] for row in all_rows.get_json()["items"]} == {"Alice Example", "Bob Example"}
+    assert all_rows.get_json()["self_scoped"] is False
+    org_dashboard = client.get("/api/dashboard", headers=manager_headers)
+    assert org_dashboard.status_code == 200
+    assert org_dashboard.get_json()["mode"] == "organization"
+
+    # Наличие входа само по себе не даёт доступ к посещаемости.
+    db.upsert_role("profile_only", "Только профиль", pages=["profile"], permissions=["profile:self"])
+    profile_user = db.create_user(
+        "Dave", "User", "dave@example.test", "DavePass123!",
+        role="profile_only", account_status="approved",
+    )
+    profile_headers = {"Authorization": "Bearer " + db.create_session(profile_user["id"])}
+    assert client.get("/api/attendance", headers=profile_headers).status_code == 403
+    assert client.get("/api/my-attendance", headers=profile_headers).status_code == 403
+    assert client.get("/api/dashboard", headers=profile_headers).status_code == 403
+
+
+def test_public_access_request_cannot_choose_another_person_attendance_identity(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    db.upsert_role(
+        "employee", "Сотрудник", pages=["dashboard", "attendance"],
+        permissions=["dashboard:self", "attendance:read_self"], self_scoped=True,
+    )
+    client = app.test_client()
+    response = client.post(
+        "/api/auth/request-access",
+        json={
+            "first_name": "Новый",
+            "last_name": "Сотрудник",
+            "email": "new-employee@example.test",
+            "password": "NewEmployee123!",
+            "requested_role": "employee",
+            "linked_person_name": "Director Secret",
+        },
+    )
+    assert response.status_code == 201
+    user = db.list_users()[0]
+    assert user["linked_person_name"] == "Новый Сотрудник"
