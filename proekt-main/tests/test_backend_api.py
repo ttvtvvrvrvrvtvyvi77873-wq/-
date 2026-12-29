@@ -73,6 +73,24 @@ def _demo_roles(db):
     _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
+def test_fresh_database_seeds_editable_starter_roles_once(tmp_path: Path) -> None:
+    db_path = tmp_path / "fresh.db"
+    db = Database(db_path)
+    roles = {role["name"]: role for role in db.list_roles()}
+
+    assert {"manager", "security", "employee", "staff"} <= set(roles)
+    assert "roles:manage" in roles["manager"]["permissions"]
+    assert "camera:view" in roles["security"]["permissions"]
+    assert "attendance:read_all" in roles["security"]["permissions"]
+    assert "attendance:read_self" in roles["employee"]["permissions"]
+    assert "attendance:read_self" in roles["staff"]["permissions"]
+
+    # Starter roles are ordinary DB records: deleting one is respected after restart.
+    assert db.delete_role("staff") is True
+    reopened = Database(db_path)
+    assert "staff" not in {role["name"] for role in reopened.list_roles()}
+
+
 def test_scrypt_password_hashing_and_verification() -> None:
     pw_hash = hash_password("SuperSecret123!")
     assert pw_hash.startswith("scrypt$")
