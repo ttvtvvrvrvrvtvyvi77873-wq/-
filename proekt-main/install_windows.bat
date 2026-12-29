@@ -49,9 +49,18 @@ if not defined PYTHON_EXE if exist "%LOCALAPPDATA%\Programs\Python\Python311\pyt
 )
 
 if not defined PYTHON_EXE (
-  echo [ОШИБКА] Python 3.11 x64 не найден.
+  where winget.exe >nul 2>&1
+  if not errorlevel 1 (
+    echo Python 3.11 не найден. Попытка установки через Windows Package Manager...
+    winget install --id Python.Python.3.11 --exact --scope user --silent --accept-package-agreements --accept-source-agreements
+    if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" set "PYTHON_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
+  )
+)
+
+if not defined PYTHON_EXE (
+  echo [ОШИБКА] Python 3.11 x64 не найден или не удалось установить.
   echo Установите Python 3.11 x64 с https://www.python.org/downloads/
-  echo При установке включите Python Launcher и Add Python to PATH.
+  echo Затем повторно запустите install_windows.bat.
   pause
   exit /b 1
 )

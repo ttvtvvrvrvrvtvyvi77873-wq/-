@@ -195,8 +195,7 @@ CERBERUS_TRUST_PROXY=1
 ### 1. Подготовка
 
 1. Скачайте ZIP-архив репозитория с GitHub и распакуйте его в папку, доступную для записи.
-2. Установите **Python 3.11 (64-bit)** с официального сайта: https://www.python.org/downloads/
-   При установке отметьте добавление Python в PATH. Если доступен Python Launcher, установщик также умеет искать Python через `py -3.11`.
+2. Запустите установщик. Он найдёт Python 3.11, а если его нет — попробует установить его через Windows Package Manager (winget). Если winget недоступен, установите Python 3.11 (64-bit) вручную: https://www.python.org/downloads/
 3. Для веб-версии компилятор C++ не нужен. Для сборки настольной программы потребуется C++17 toolchain (MinGW-w64 или Visual Studio Build Tools).
 
 ### 2. Установка проекта
