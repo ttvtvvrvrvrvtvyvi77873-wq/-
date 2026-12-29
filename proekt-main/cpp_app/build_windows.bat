@@ -83,7 +83,7 @@ if not exist "%REPO_ROOT%\.venv\Scripts\python.exe" (
 )
 set "PY_CMD=%REPO_ROOT%\.venv\Scripts\python.exe"
 set "PY_ARGS="
-"%PY_CMD%" -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras" >nul 2>&1
+"%PY_CMD%" -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras; from importlib.metadata import version; assert version('deepface') == '0.0.93' and version('tensorflow') == '2.16.2' and version('tf-keras') == '2.16.0'" >nul 2>&1
 if not errorlevel 1 (
     echo     [OK] OpenCV, NumPy, Pillow and Flask are already installed!
     goto :CHECK_YDB
