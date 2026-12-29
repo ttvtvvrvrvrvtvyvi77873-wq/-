@@ -28,7 +28,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import queue
 import sys
 import threading
@@ -590,13 +589,10 @@ class CerberusDesktopApp:
 
                     emotion_str = ""
                     if res.status == "matched" and res.box is not None and self.var_with_emotion.get():
-                        x, y, w, h = res.box.to_tuple()
-                        crop = frame[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]
-                        crop_hash = hashlib.sha256(crop.tobytes()).hexdigest() if crop.size else ""
-                        cache_key = (f"cam-{cam_idx}", crop_hash or str(res.name))
+                        cache_key = (f"cam-{cam_idx}", str(res.name))
                         cached = self._emotion_cache.get(cache_key)
                         now_emotion = time.monotonic()
-                        if cached and now_emotion - cached[0] < 2.0:
+                        if cached and now_emotion - cached[0] < 1.5:
                             emotion_str = cached[1]
                         else:
                             emo = self._ml_analyze_emotion(
