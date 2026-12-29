@@ -181,6 +181,13 @@ class Database:
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS auth_login_attempts (
+                    attempt_key TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    window_started_at TEXT NOT NULL,
+                    blocked_until TEXT NOT NULL DEFAULT ''
+                );
+
                 CREATE TABLE IF NOT EXISTS people (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     first_name TEXT NOT NULL,
@@ -576,6 +583,86 @@ class Database:
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             return self._user_public(row)
+
+    @staticmethod
+    def _login_attempt_keys(email: str, client_ip: str) -> tuple[str, str]:
+        email_key = hashlib.sha256(("email:" + email.strip().lower()).encode("utf-8")).hexdigest()
+        ip_key = hashlib.sha256(("ip:" + (client_ip.strip() or "unknown")).encode("utf-8")).hexdigest()
+        return email_key, ip_key
+
+    def is_login_rate_limited(
+        self,
+        email: str,
+        client_ip: str,
+        max_attempts: int = 8,
+        window_seconds: int = 900,
+    ) -> bool:
+        now = _utc_now()
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT attempt_key, attempts, window_started_at, blocked_until FROM auth_login_attempts WHERE attempt_key IN (?, ?)",
+                keys,
+            ).fetchall()
+            for row in rows:
+                blocked_until = str(row["blocked_until"] or "")
+                if blocked_until:
+                    try:
+                        if datetime.fromisoformat(blocked_until) > now:
+                            return True
+                    except ValueError:
+                        pass
+                try:
+                    started = datetime.fromisoformat(row["window_started_at"])
+                except ValueError:
+                    started = now - timedelta(seconds=window_seconds + 1)
+                if (now - started).total_seconds() < window_seconds and int(row["attempts"]) >= max_attempts:
+                    return True
+            return False
+
+    def record_login_failure(
+        self,
+        email: str,
+        client_ip: str,
+        max_attempts: int = 8,
+        window_seconds: int = 900,
+        lockout_seconds: int = 900,
+    ) -> None:
+        now = _utc_now()
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            for key in keys:
+                row = conn.execute(
+                    "SELECT attempts, window_started_at FROM auth_login_attempts WHERE attempt_key = ?",
+                    (key,),
+                ).fetchone()
+                try:
+                    window_started = datetime.fromisoformat(row["window_started_at"]) if row else now
+                except ValueError:
+                    window_started = now
+                if row is None or (now - window_started).total_seconds() >= window_seconds:
+                    attempts = 1
+                    window_started = now
+                else:
+                    attempts = int(row["attempts"]) + 1
+                blocked_until = (now + timedelta(seconds=lockout_seconds)).isoformat() if attempts >= max_attempts else ""
+                conn.execute(
+                    """INSERT INTO auth_login_attempts (attempt_key, attempts, window_started_at, blocked_until)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(attempt_key) DO UPDATE SET
+                    attempts=excluded.attempts,
+                    window_started_at=excluded.window_started_at,
+                    blocked_until=excluded.blocked_until""",
+                    (key, attempts, window_started.isoformat(), blocked_until),
+                )
+
+    def clear_login_failures(self, email: str, client_ip: str) -> None:
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "DELETE FROM auth_login_attempts WHERE attempt_key IN (?, ?)",
+                keys,
+            )
 
     def authenticate_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
         clean_email = email.strip().lower()
