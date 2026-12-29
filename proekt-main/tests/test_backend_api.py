@@ -122,7 +122,10 @@ def test_db_people_attendance_personal_summary_and_cameras(tmp_path: Path) -> No
     person = db.upsert_person("Константин", "Петров", group_name="Цех №1", email="k@factory.ru")
     assert person["full_name"] == "Константин Петров"
     # Фиксируем ожидаемое время для тестовой группы, не полагаясь на шаблон категории.
-    employee_days = db.get_schedule_for_group("Сотрудники")["days"]
+    employee_days = {
+        key: {**day, "start": "08:30"}
+        for key, day in db.get_schedule_for_group("Сотрудники")["days"].items()
+    }
     db.upsert_schedule("Цех №1", employee_days, category="employee", configured=True)
 
     early = db.record_attendance(
@@ -404,7 +407,9 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     assert my_att.get_json()["summary"]["today_status"] in ("Вовремя", "Опоздал(а)")
     own_rows = client.get("/api/attendance?search=Иван", headers=staff_h).get_json()["items"]
     assert all(r["name"] == "Ольга Уборщица" for r in own_rows)
-    assert client.get("/api/dashboard", headers=staff_h).status_code == 403
+    # dashboard:self даёт доступ только к персональной версии дашборда.
+    staff_dashboard = client.get("/api/dashboard", headers=staff_h)
+    assert staff_dashboard.status_code == 200
     assert client.get("/api/analytics", headers=staff_h).status_code == 403
     assert client.get("/api/cameras/grid", headers=staff_h).status_code == 403
     assert client.get("/api/people", headers=staff_h).status_code == 403
