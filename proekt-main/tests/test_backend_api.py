@@ -1095,6 +1095,10 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
     assert client.get("/api/attendance", headers=profile_headers).status_code == 403
     assert client.get("/api/my-attendance", headers=profile_headers).status_code == 403
     assert client.get("/api/dashboard", headers=profile_headers).status_code == 403
+    assert client.get("/api/settings", headers=profile_headers).status_code == 403
+    pwa = client.get("/api/pwa/sync", headers=profile_headers)
+    assert pwa.status_code == 403
+    assert pwa.get_json()["control_plane_only"] is True
 
 
 def test_public_access_request_cannot_choose_another_person_attendance_identity(tmp_path: Path) -> None:
