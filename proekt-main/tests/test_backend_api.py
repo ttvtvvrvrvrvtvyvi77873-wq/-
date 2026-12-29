@@ -464,7 +464,7 @@ def test_no_unregistered_login_blocked_kickout_and_wifi_lan_guard(tmp_path: Path
     db.approve_user(req["id"], role="employee")
     login_res = client.post("/api/auth/login", json={"email": "max@company.ru", "password": "StrongPass123!"})
     assert login_res.status_code == 200
-    tok = db.create_session(user["id"])
+    tok = db.create_session(req["id"])
     headers = {"Authorization": f"Bearer {tok}"}
 
     assert client.get("/api/auth/me", headers=headers).status_code == 200
