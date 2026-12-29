@@ -555,7 +555,8 @@
       ctx.strokeRect(box.x, box.y, box.w, box.h);
 
       const label = matched
-        ? (card.name || "Узнан") + " (" + Math.round((card.confidence || 0) * 100) + "%)"
+        ? (card.name || "Узнан") + " (" + Math.round((card.confidence || 0) * 100) + "%)" +
+          (card.emotion && card.emotion.dominant_emotion ? " · " + card.emotion.dominant_emotion : "")
         : "Неизвестное лицо";
       ctx.font = "bold 16px system-ui, sans-serif";
       const tw = ctx.measureText(label).width + 14;
