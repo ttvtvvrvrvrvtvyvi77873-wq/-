@@ -69,7 +69,7 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile", "roles"], "index.html", False)
 
 
 def test_scrypt_password_hashing_and_verification() -> None:
@@ -77,6 +77,33 @@ def test_scrypt_password_hashing_and_verification() -> None:
     assert pw_hash.startswith("scrypt$")
     assert verify_password("SuperSecret123!", pw_hash) is True
     assert verify_password("WrongPassword", pw_hash) is False
+
+
+def test_dynamic_role_validation_and_deletion_guards(tmp_path: Path) -> None:
+    db = Database(tmp_path / "dynamic_roles.db")
+    role = db.upsert_role(
+        "operator", "Оператор", "Доступ к камерам",
+        pages=["camera"], permissions=["camera:view"], self_scoped=False,
+    )
+    assert role["name"] == "operator"
+    assert role["permissions"] == ["camera:view"]
+
+    with pytest.raises(ValueError, match="Неизвестные разрешения"):
+        db.upsert_role("bad_role", "Ошибочная", permissions=["system:root"])
+
+    manager = next(r for r in db.list_roles() if r["name"] == "manager")
+    assert "roles:manage" in manager["permissions"]
+    with pytest.raises(ValueError, match="roles:manage"):
+        db.upsert_role("manager", "Администратор", permissions=["dashboard:read"])
+
+    user = db.create_user(
+        "Иван", "Оператор", "operator@example.test", "OperatorPass123!",
+        role="operator", account_status="approved",
+    )
+    with pytest.raises(ValueError, match="назначена пользователям"):
+        db.delete_role("operator")
+    assert db.delete_user(user["id"])
+    assert db.delete_role("operator") is True
 
 
 def test_db_users_pending_approval_and_rbac_roles(tmp_path: Path) -> None:
