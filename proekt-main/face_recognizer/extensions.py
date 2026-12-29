@@ -51,6 +51,7 @@ from .core import (
 logger = logging.getLogger("face_recognizer.extensions")
 
 _AUDIT_LOCK = threading.Lock()
+_EMOTION_LOCK = threading.Lock()
 _AUDIT_LOG: List[Dict[str, Any]] = []
 _EYE_CASCADE: Optional[cv2.CascadeClassifier] = None
 
@@ -156,12 +157,15 @@ def analyze_emotion(
 
         crop = _crop_face_region(bgr, face_box)
         deepface = get_deepface()
-        analysis = deepface.analyze(
-            img_path=crop,
-            actions=["emotion"],
-            detector_backend="skip",
-            enforce_detection=False,
-        )
+        # DeepFace/TensorFlow не запускаем параллельно на нескольких камерах:
+        # это снижает пики RAM и избегает конкурентной инициализации модели.
+        with _EMOTION_LOCK:
+            analysis = deepface.analyze(
+                img_path=crop,
+                actions=["emotion"],
+                detector_backend="skip",
+                enforce_detection=False,
+            )
         item = analysis[0] if isinstance(analysis, list) else analysis
         raw_scores = item.get("emotion", {})
         scores = {str(k): round(float(v), 2) for k, v in raw_scores.items()}
