@@ -771,7 +771,7 @@ def create_app(
         if user is None:
             database.record_login_failure(email, client_ip)
         else:
-            database.clear_login_failures(email, client_ip, include_ip=True)
+            database.clear_login_failures(email, client_ip)
         ok, err_msg, code = assert_account_can_login(user)
         if not ok or user is None:
             status_val = str(user.get("account_status", "")).strip().lower() if user else ""
