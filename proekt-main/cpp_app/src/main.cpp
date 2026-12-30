@@ -2013,7 +2013,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             a.id = json_get_int(obj, "id");
             a.name = json_get_string(obj, "name");
             a.email = json_get_string(obj, "email");
-            a.role = json_get_string(obj, "role", "employee");
+            a.role = json_get_string(obj, "role");
             a.role_label = json_get_string(obj, "role_label");
             a.account_status = json_get_string(obj, "account_status", "approved");
             a.requested_role = json_get_string(obj, "requested_role");
