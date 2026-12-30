@@ -1,142 +1,147 @@
+/* Cerberus Matrix interface — restrained phosphor-green control-room theme. */
+:root {
+  --matrix-bg: #020805;
+  --matrix-surface: rgba(4, 17, 10, .94);
+  --matrix-panel: rgba(5, 24, 14, .92);
+  --matrix-border: rgba(0, 245, 130, .22);
+  --matrix-border-strong: rgba(0, 255, 145, .55);
+  --matrix-green: #00f58a;
+  --matrix-green-soft: #9affc8;
+  --matrix-text: #d7ffe7;
+  --matrix-muted: #82b99a;
+}
 html { scroll-behavior: smooth; }
-
 body {
-  background-color: #040914 !important;
-  color: #d7ecff !important;
+  background-color: var(--matrix-bg) !important;
+  color: var(--matrix-text) !important;
   background-image:
-    radial-gradient(ellipse at 15% -10%, rgba(40, 140, 255, 0.22), transparent 46%),
-    radial-gradient(ellipse at 90% 0%, rgba(20, 80, 180, 0.16), transparent 40%),
-    linear-gradient(rgba(62, 197, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(62, 197, 255, 0.045) 1px, transparent 1px) !important;
-  background-size: auto, auto, 32px 32px, 32px 32px !important;
+    radial-gradient(ellipse at 18% -12%, rgba(0, 255, 135, .13), transparent 44%),
+    radial-gradient(ellipse at 88% 8%, rgba(0, 120, 65, .12), transparent 42%),
+    linear-gradient(rgba(0, 255, 140, .035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 255, 140, .035) 1px, transparent 1px) !important;
+  background-size: auto, auto, 34px 34px, 34px 34px !important;
   background-attachment: fixed !important;
 }
-
-.sidebar, .topbar, .card, .modal-content, .dropdown-menu, .list-group-item, .offcanvas {
-  background: rgba(6, 16, 36, 0.92) !important;
-  color: #d7ecff !important;
-  border-color: rgba(62, 197, 255, 0.28) !important;
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .16;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 3px,
+    rgba(0, 255, 140, .045) 4px
+  );
 }
-
+body > * { position: relative; z-index: 1; }
+.sidebar, .topbar, .card, .modal-content, .dropdown-menu,
+.list-group-item, .offcanvas {
+  background: var(--matrix-surface) !important;
+  color: var(--matrix-text) !important;
+  border-color: var(--matrix-border) !important;
+}
 .card, .modal-content, .dropdown-menu {
-  box-shadow: 0 0 22px rgba(40, 160, 255, 0.18);
-  backdrop-filter: blur(10px);
-  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+  box-shadow: 0 0 20px rgba(0, 220, 110, .09);
+  backdrop-filter: blur(12px);
+  transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
 }
-
 .card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 0 32px rgba(80, 200, 255, 0.45);
-  border-color: rgba(126, 224, 255, 0.7) !important;
+  transform: translateY(-2px);
+  box-shadow: 0 0 28px rgba(0, 245, 130, .2);
+  border-color: var(--matrix-border-strong) !important;
 }
-
 .sidebar {
-  border-right: 1px solid rgba(62, 197, 255, 0.25) !important;
-  box-shadow: 8px 0 30px rgba(0, 20, 50, 0.45);
+  border-right: 1px solid var(--matrix-border) !important;
+  box-shadow: 8px 0 28px rgba(0, 20, 10, .48);
 }
-
 .sidebar-link {
-  border-radius: 10px;
-  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+  border-radius: 9px;
+  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
 }
-
 .sidebar-link:hover, .sidebar-link.active {
-  background: rgba(40, 140, 220, 0.22) !important;
-  color: #eaf7ff !important;
-  box-shadow: inset 0 0 16px rgba(62, 197, 255, 0.25);
+  background: rgba(0, 245, 130, .1) !important;
+  color: var(--matrix-green-soft) !important;
+  box-shadow: inset 0 0 14px rgba(0, 245, 130, .12);
 }
-
-.btn, .form-control, .form-select, .dropdown-item {
-  transition: box-shadow 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
-}
-
-.btn-primary {
-  background: linear-gradient(180deg, #14508c, #0a2748) !important;
-  border-color: #3ec5ff !important;
-  box-shadow: 0 0 16px rgba(62, 197, 255, 0.35);
-}
-
-.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 0 24px rgba(80, 210, 255, 0.6); }
-
-.form-control, .form-select, textarea, select {
-  background-color: #071426 !important;
-  color: #e7f6ff !important;
-  border: 1px solid rgba(62, 197, 255, 0.4) !important;
-}
-
-.form-control:focus, .form-select:focus {
-  box-shadow: 0 0 0 0.2rem rgba(62, 197, 255, 0.25) !important;
-  border-color: #7ee0ff !important;
-}
-
-.dropdown-menu {
-  padding: 6px;
-  border-radius: 12px;
-}
-
-.dropdown-item { color: #d7ecff !important; border-radius: 8px; }
-.dropdown-item:hover { background: rgba(40, 140, 220, 0.28) !important; }
-
-.table, .table td, .table th { color: #d7ecff !important; border-color: rgba(62, 197, 255, 0.16) !important; }
-.table-light, thead { background: rgba(8, 28, 56, 0.9) !important; }
-
-a { color: #8fd9ff; }
-.text-muted, .small.text-secondary { color: #8eb4d0 !important; }
-
-.page-content { animation: cerberus-rise 0.4s ease; }
-
-@keyframes cerberus-rise {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes cerberus-scan {
-  0% { box-shadow: 0 0 8px rgba(62, 197, 255, 0.2); }
-  50% { box-shadow: 0 0 26px rgba(62, 197, 255, 0.7); }
-  100% { box-shadow: 0 0 8px rgba(62, 197, 255, 0.2); }
-}
-
-.stat-card, .sidebar-brand-icon { animation: cerberus-scan 3.8s ease-in-out infinite; }
-
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: #050c18; }
-::-webkit-scrollbar-thumb { background: #1a5f96; border-radius: 8px; }
-
-
-/* Polished interaction states */
-.dropdown-menu {
-  opacity: 0;
-  transform: translateY(8px) scale(.985);
-  transform-origin: top center;
-  transition: opacity .18s ease, transform .18s ease;
-}
-.dropdown-menu.show {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-.modal.fade .modal-dialog {
-  transform: translateY(12px) scale(.99);
-  transition: transform .22s ease-out;
-}
-.modal.show .modal-dialog { transform: none; }
 .sidebar-link { position: relative; overflow: hidden; }
 .sidebar-link::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
   width: 2px;
-  background: #54d5ff;
+  background: var(--matrix-green);
   opacity: 0;
-  box-shadow: 0 0 12px #3ec5ff;
-  transition: opacity .2s ease;
+  box-shadow: 0 0 12px var(--matrix-green);
+  transition: opacity .18s ease;
 }
 .sidebar-link.active::before { opacity: 1; }
+.btn, .form-control, .form-select, .dropdown-item {
+  transition: box-shadow .18s ease, border-color .18s ease,
+    background .18s ease, transform .18s ease;
+}
+.btn-primary {
+  background: linear-gradient(180deg, #087442, #064126) !important;
+  border-color: #00df7a !important;
+  color: #e5fff0 !important;
+  box-shadow: 0 0 14px rgba(0, 230, 120, .2);
+}
+.btn-primary:hover {
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, #0a9252, #075330) !important;
+  box-shadow: 0 0 22px rgba(0, 245, 130, .34);
+}
+.btn-outline-primary {
+  color: var(--matrix-green-soft) !important;
+  border-color: rgba(0, 245, 130, .5) !important;
+}
+.btn-outline-primary:hover {
+  color: #021108 !important;
+  background: var(--matrix-green) !important;
+}
+.form-control, .form-select, textarea, select {
+  background-color: #04150b !important;
+  color: #e2ffed !important;
+  border: 1px solid rgba(0, 245, 130, .3) !important;
+}
+.form-control:focus, .form-select:focus {
+  box-shadow: 0 0 0 .2rem rgba(0, 245, 130, .13) !important;
+  border-color: var(--matrix-green) !important;
+}
+.form-control::placeholder { color: #6b9b7d !important; }
+.dropdown-menu { padding: 6px; border-radius: 12px; }
+.dropdown-item { color: var(--matrix-text) !important; border-radius: 8px; }
+.dropdown-item:hover { background: rgba(0, 245, 130, .12) !important; }
+.table, .table td, .table th {
+  color: var(--matrix-text) !important;
+  border-color: rgba(0, 245, 130, .13) !important;
+}
+.table-light, thead { background: rgba(5, 26, 15, .95) !important; }
+a { color: #75ffb5; }
+a:hover { color: #c1ffda; }
+.text-muted, .small.text-secondary { color: var(--matrix-muted) !important; }
+.page-content { animation: matrix-rise .32s ease; }
+.stat-card, .sidebar-brand-icon { animation: matrix-pulse 4.2s ease-in-out infinite; }
+@keyframes matrix-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes matrix-pulse {
+  0%, 100% { box-shadow: 0 0 7px rgba(0, 245, 130, .12); }
+  50% { box-shadow: 0 0 18px rgba(0, 245, 130, .28); }
+}
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: #020805; }
+::-webkit-scrollbar-thumb { background: #12643d; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #1a9257; }
+::selection { color: #001b0d; background: rgba(0, 245, 130, .65); }
 .btn:focus-visible, a:focus-visible, .form-control:focus-visible,
 .form-select:focus-visible {
-  outline: 2px solid #75dcff;
+  outline: 2px solid #00f58a;
   outline-offset: 3px;
 }
-::selection { color: #fff; background: rgba(31, 145, 220, .55); }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
