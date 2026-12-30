@@ -217,6 +217,7 @@ struct AppState {
     int scroll_journal = 0;
     int scroll_accounts = 0;
     int scroll_cameras = 0;
+    int scroll_camera_grid = 0;
 
     // Состояние Python ML-воркера и Control Plane v5.0
     bool worker_ready = false;
@@ -1235,19 +1236,25 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
 
     if (!st->cameras.empty()) {
         const size_t count = st->cameras.size();
-        const int cols = std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count)))));
-        const int rows = static_cast<int>((count + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols));
         const float gap = 7.0f;
+        const int available_cols = std::max(1, static_cast<int>((cam_rect.Width - gap) / 180.0f));
+        const int cols = std::min(static_cast<int>(count), available_cols);
+        const int rows = static_cast<int>((count + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols));
         const float tile_w = (cam_rect.Width - gap * static_cast<float>(cols + 1)) / static_cast<float>(cols);
-        const float tile_h = (cam_rect.Height - gap * static_cast<float>(rows + 1)) / static_cast<float>(rows);
+        const float tile_h = std::max(76.0f, std::min(112.0f, tile_w * 9.0f / 16.0f));
+        const float content_h = gap + static_cast<float>(rows) * (tile_h + gap);
+        const int max_scroll = std::max(0, static_cast<int>(std::ceil(content_h - cam_rect.Height)));
+        st->scroll_camera_grid = std::clamp(st->scroll_camera_grid, 0, max_scroll);
+        g.SetClip(cam_rect);
         for (size_t i = 0; i < count; ++i) {
             const int col = static_cast<int>(i % static_cast<size_t>(cols));
             const int row = static_cast<int>(i / static_cast<size_t>(cols));
             const Gdiplus::RectF tile{
                 cam_rect.X + gap + static_cast<float>(col) * (tile_w + gap),
-                cam_rect.Y + gap + static_cast<float>(row) * (tile_h + gap),
+                cam_rect.Y + gap + static_cast<float>(row) * (tile_h + gap) - static_cast<float>(st->scroll_camera_grid),
                 tile_w, tile_h
             };
+            if (tile.Y + tile.Height < cam_rect.Y || tile.Y > cam_rect.Y + cam_rect.Height) continue;
             const auto& cam = st->cameras[i];
             fill_round_rect(g, tile, 9.0f, gp_color(st->pal.window_bg));
             stroke_round_rect(g, tile, 9.0f, gp_color(cam.running ? st->pal.border_active : st->pal.border), cam.running ? 1.4f : 1.0f);
@@ -1265,6 +1272,7 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
             draw_text(g, utf8_to_wide(cam.name), {tile.X + 5, tile.Y + tile.Height - label_h, tile.Width - 10, label_h},
                       9.5f, Gdiplus::Color(255, 238, 244, 255), true, Gdiplus::StringAlignmentNear);
         }
+        g.ResetClip();
     } else if (st->camera_running && !st->live_bmp.empty()) {
         draw_bmp_in_rect(g, st->live_bmp, cam_rect, 14.0f);
         stroke_round_rect(g, cam_rect, 14.0f, gp_color(st->pal.border_active), 1.5f);
@@ -2710,6 +2718,7 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             if (!st) break;
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             const int step = (delta > 0) ? -48 : 48;
+            if (st->page == PageId::Home) st->scroll_camera_grid = std::max(0, st->scroll_camera_grid + step);
             if (st->page == PageId::People) st->scroll_people = std::max(0, st->scroll_people + step);
             if (st->page == PageId::Journal) st->scroll_journal = std::max(0, st->scroll_journal + step);
             if (st->page == PageId::Accounts) st->scroll_accounts = std::max(0, st->scroll_accounts + step);
