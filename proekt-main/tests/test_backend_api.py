@@ -815,7 +815,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     assert r2.data == b""
 
     # 2. Снимок с веб-сайта (`POST /api/camera/server-snap`) сохраняет JPEG и кладёт событие в web_inbox для Cerberus.exe
-    snap_res = client.post("/api/camera/server-snap", json={"camera_id": "Главный вход HD", "manual": True}, headers=sec_h)
+    snap_res = client.post("/api/camera/server-snap", json={"camera_id": camera_id, "manual": True}, headers=sec_h)
     assert snap_res.status_code == 200
     snap_body = snap_res.get_json()
     assert snap_body["synced_to_desktop"] is True
