@@ -86,6 +86,13 @@ int main() {
     assert(json_get_int(status_json, "inside_count") == 5);
     assert(json_get_int(status_json, "missing_key", -7) == -7);
 
+    const std::string access_request_json =
+        "{\\"requested_permissions\\":[\\"camera:view\\",\\"attendance:read_self\\"]}";
+    const auto requested_permissions = json_get_string_array(access_request_json, "requested_permissions");
+    assert(requested_permissions.size() == 2);
+    assert(requested_permissions[0] == "camera:view");
+    assert(requested_permissions[1] == "attendance:read_self");
+
     const std::string list_json =
         "{\"event\":\"people_list\",\"items\":["
         "{\"id\":1,\"name\":\"Иван Петров\",\"group\":\"10А\",\"active\":true,\"photo_count\":2,\"photo_path\":\"C:\\\\Users\\\\Александр\\\\photos\\\\person_1.jpg\",\"last_seen\":\"12:08:15\",\"is_inside\":true,\"last_action\":\"Зашёл\"},"
