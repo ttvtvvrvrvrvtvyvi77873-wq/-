@@ -1516,6 +1516,19 @@ def main() -> None:
                 emit({"event": "toast", "kind": "error", "message": str(exc)})
             emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
+        elif cmd == "decline_account":
+            uid = int(req.get("id", 0))
+            try:
+                updated = shared_db.decline_user(uid)
+            except ValueError as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+                updated = None
+            if updated:
+                shared_db.log_admin_action("local-admin@control-plane", f"Отклонил заявку {updated['email']}", "bi-person-x", "warning")
+                emit({"event": "toast", "kind": "info", "message": f"Заявка {updated['email']} отклонена; пользователь сможет подать её повторно."})
+            emit({"event": "accounts_list", "items": shared_db.list_users()})
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+
         elif cmd == "block_account":
             uid = int(req.get("id", 0))
             updated = shared_db.block_user(uid)
