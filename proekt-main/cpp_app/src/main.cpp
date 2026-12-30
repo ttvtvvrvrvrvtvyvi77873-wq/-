@@ -2489,7 +2489,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
         st->cfg.camera_index = std::max(0, st->cfg.camera_index - 1);
         save_app_config(st->ini_path, st->cfg);
     } else if (action == "cam_inc") {
-        st->cfg.camera_index = std::min(5, st->cfg.camera_index + 1);
+        st->cfg.camera_index = std::min(64, st->cfg.camera_index + 1);
         save_app_config(st->ini_path, st->cfg);
     } else if (action == "thr_dec") {
         st->cfg.threshold_pct = std::max(45, st->cfg.threshold_pct - 2);
