@@ -1708,7 +1708,7 @@ def main() -> None:
             _stop_camera_row(cid)
             if cam_registry.delete_camera(cid):
                 shared_db.log_admin_action("local-admin@control-plane", f"Удалил камеру ID={cid}", "bi-camera-video-off", "warning")
-                emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+                _emit_camera_list()
                 emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
                 emit({"event": "toast", "kind": "info", "message": f"Камера #{cid} удалена"})
 
