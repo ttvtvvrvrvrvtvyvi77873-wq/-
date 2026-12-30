@@ -1071,7 +1071,7 @@ def create_app(
         if frame is None:
             return jsonify({"error": "Не передано изображение (`image` или `image_base64`)"}), 400
         payload = request.get_json(silent=True) or {}
-        camera_id = str(request.form.get("camera_id") or payload.get("camera_id") or "cam-1").strip()
+        camera_id = str(request.form.get("camera_id") or payload.get("camera_id") or "0").strip()
         with_extras = str(request.form.get("with_extras") or payload.get("with_extras") or "false").lower() in {
             "1",
             "true",
