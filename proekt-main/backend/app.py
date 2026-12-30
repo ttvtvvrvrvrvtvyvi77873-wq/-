@@ -1262,7 +1262,13 @@ def create_app(
             src, lbl = self._resolve_allowed_camera(requested_id)
             if not src:
                 return {"ok": False, "active": False, "source": "unavailable", "message": "Камера не найдена в Control Plane."}
-            self.stop()
+            if not self.stop():
+                return {
+                    "ok": False,
+                    "active": False,
+                    "source": "stopping",
+                    "message": "Предыдущая сессия камеры ещё завершает чтение. Повторите запуск через несколько секунд.",
+                }
 
             try:
                 import cv2  # type: ignore
@@ -1361,22 +1367,20 @@ def create_app(
                 "message": f"Запущен серверный HD-видеопоток: {lbl}",
             }
 
-        def stop(self) -> None:
+        def stop(self) -> bool:
             # The capture loop holds this lock only while calling cap.read().
-            # Waiting for it here prevents releasing a device concurrently with a read.
+            # Bound the wait and never start a replacement session while the
+            # previous thread may still own the old capture.
             acquired = self._lock.acquire(timeout=1.0)
             if not acquired:
-                # cap.read() may be stuck in a camera backend. Do not wait
-                # forever and do not release the handle concurrently with read.
                 self._running = False
                 t = self._thread
                 if t is not None and t.is_alive() and t is not threading.current_thread():
                     t.join(timeout=5.0)
-                return
+                return t is None or not t.is_alive()
             try:
                 self._running = False
                 t = self._thread
-                self._thread = None
                 cap = self._capture
                 if cap is not None:
                     try:
@@ -1388,6 +1392,12 @@ def create_app(
                 self._lock.release()
             if t is not None and t.is_alive() and t is not threading.current_thread():
                 t.join(timeout=5.0)
+            stopped = t is None or not t.is_alive()
+            if stopped:
+                with self._lock:
+                    if self._thread is t:
+                        self._thread = None
+            return stopped
 
     _camera_bridges: Dict[str, _ServerCameraBridge] = {}
     _camera_bridges_lock = threading.Lock()
