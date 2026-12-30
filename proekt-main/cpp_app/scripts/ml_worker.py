@@ -1412,7 +1412,7 @@ def main() -> None:
         emit({"event": "backups_list", "items": list_local_backups(BACKUP_DIR)})
 
     emit_log(
-        f"[Control Plane v5.0] Готов! Python {sys.version.split()[0]} | OpenCV: {'ДА' if _rec_det.CV2_OK else 'НЕТ'} | БД: {cfg.db_backend.upper()}"
+        f"[Control Plane v5.0.0] Готов! Python {sys.version.split()[0]} | OpenCV: {'ДА' if _rec_det.CV2_OK else 'НЕТ'} | БД: {cfg.db_backend.upper()}"
     )
     ingest_web_inbox_once(store)
 
