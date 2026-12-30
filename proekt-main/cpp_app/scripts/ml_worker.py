@@ -705,13 +705,14 @@ class CameraEngine:
         return True
 
     def stop(self) -> None:
+        had_thread = self.thread is not None
         self.running = False
         if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=2.0)
+            self.thread.join(timeout=3.0)
         self.thread = None
         if self.publish_desktop_frames:
             self._clear_web_state()
-        if self.thread is not None:
+        if had_thread:
             emit({"event": "camera_worker_stopped", "camera_id": self.camera_id})
 
     def _draw_label(self, img: Any, text: str, x: int, y: int, color_bgr: Tuple[int, int, int]) -> Any:
