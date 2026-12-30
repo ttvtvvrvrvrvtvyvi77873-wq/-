@@ -613,9 +613,11 @@ class CameraEngine:
     def _write_web_meta(self, payload: Dict[str, Any]) -> None:
         try:
             LIVE_BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp_meta = LIVE_BRIDGE_DIR / "live_web_meta.json.tmp"
+            meta_path = LIVE_BRIDGE_DIR / f"live_web_meta_{self.camera_id}.json"
+            tmp_meta = meta_path.with_suffix(".json.tmp")
+            payload["camera_id"] = self.camera_id
             tmp_meta.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp_meta, LIVE_WEB_META)
+            os.replace(tmp_meta, meta_path)
         except Exception:
             pass
 
@@ -645,7 +647,7 @@ class CameraEngine:
         latency_ms: int,
     ) -> None:
         now_ts = time.time()
-        # Веб-кадр не чаще 10 FPS — меньше CPU на JPEG.
+        # Веб-кадр каждой камеры хранится отдельно, потоки не перезаписывают друг друга.
         if now_ts - self._last_web_pub < 0.1:
             return
         self._last_web_pub = now_ts
@@ -657,13 +659,15 @@ class CameraEngine:
             h, w = drawn.shape[:2]
             ok, buf = cv2_mod.imencode(".jpg", drawn, [int(cv2_mod.IMWRITE_JPEG_QUALITY), 92])
             if ok:
-                tmp_jpg = LIVE_BRIDGE_DIR / "live_web.jpg.tmp"
+                frame_path = LIVE_BRIDGE_DIR / f"live_web_{self.camera_id}.jpg"
+                tmp_jpg = frame_path.with_suffix(".jpg.tmp")
                 tmp_jpg.write_bytes(buf.tobytes())
-                os.replace(tmp_jpg, LIVE_WEB_FRAME)
+                os.replace(tmp_jpg, frame_path)
             self._write_web_meta(
                 {
                     "active": True,
                     "source": "desktop_app",
+                    "camera_id": self.camera_id,
                     "camera_index": self.camera_index,
                     "camera_label": self.camera_label,
                     "frame_width": int(w),
