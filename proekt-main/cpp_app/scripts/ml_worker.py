@@ -708,7 +708,9 @@ class CameraEngine:
         if not _rec_det.CV2_OK:
             emit({"event": "camera_error", "camera_id": int(camera_id), "message": "OpenCV (cv2) ещё не установлен. Откройте «Система и БД» -> Установить пакеты."})
             return False
-        self.stop()
+        if not self.stop():
+            emit({"event": "camera_error", "camera_id": int(camera_id), "message": "Предыдущая сессия камеры ещё завершается. Повторите запуск через несколько секунд."})
+            return False
         self.camera_id = int(camera_id)
         self.camera_source = camera_index if source is None else source
         try:
@@ -724,7 +726,7 @@ class CameraEngine:
         self.thread.start()
         return True
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
         had_thread = self.thread is not None
         self.running = False
         self.connected = False
@@ -749,11 +751,14 @@ class CameraEngine:
         thread = self.thread
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=5.0)
-        self.thread = None
-        if self.publish_desktop_frames:
-            self._clear_web_state()
-        if had_thread:
-            emit({"event": "camera_worker_stopped", "camera_id": self.camera_id})
+        stopped = thread is None or not thread.is_alive()
+        if stopped:
+            self.thread = None
+            if self.publish_desktop_frames:
+                self._clear_web_state()
+            if had_thread:
+                emit({"event": "camera_worker_stopped", "camera_id": self.camera_id})
+        return stopped
 
     def _draw_label(self, img: Any, text: str, x: int, y: int, color_bgr: Tuple[int, int, int]) -> Any:
         cv2_mod = _rec_det.cv2
