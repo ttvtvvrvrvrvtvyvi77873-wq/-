@@ -854,7 +854,7 @@
         captureCanvas.width = video.videoWidth;
         captureCanvas.height = video.videoHeight;
         captureCanvas.getContext("2d").drawImage(video, 0, 0);
-        const camId = camIdSelect ? camIdSelect.value : "cam-1";
+        const camId = camIdSelect ? camIdSelect.value : "0";
         const card = await API.recognizeCanvas(captureCanvas, camId, true, Boolean(manual));
         processVoicePresence(card);
 
@@ -1013,7 +1013,7 @@
     if (btnSnap) btnSnap.addEventListener("click", () => sendCurrentFrame(true));
     if (camIdSelect) {
       camIdSelect.addEventListener("change", () => {
-        if (streamMode === "server_opencv") {
+        if (streamMode === "server_opencv" || streamMode === "desktop_app") {
           startCamera();
         }
       });
