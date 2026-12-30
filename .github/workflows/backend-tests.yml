@@ -27,6 +27,11 @@ jobs:
           python -m pip install pytest flask psutil cryptography numpy==1.26.4 opencv-python-headless==4.10.0.84 pillow==10.4.0
       - name: Run backend integration and module tests
         run: python -m pytest -v tests
+      - name: Build and test C++ core
+        run: |
+          cmake -S cpp_app -B cpp_app/build
+          cmake --build cpp_app/build --config Release
+          ctest --test-dir cpp_app/build --output-on-failure
       - name: Package the application folder
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: .
