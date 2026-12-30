@@ -87,6 +87,34 @@ def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) 
 
 
 
+
+def test_camera_registry_has_no_fixed_count_and_persists_individual_settings(tmp_path: Path) -> None:
+    db_path = tmp_path / "camera-settings.db"
+    db = Database(db_path)
+    cameras = [
+        db.add_camera(f"Camera {index}", zone=f"Zone {index % 4}", source=str(index))
+        for index in range(24)
+    ]
+    listed = db.list_cameras()
+    assert len(listed) >= 25  # Existing default camera plus all 24 added entries.
+    assert len({int(item["id"]) for item in cameras}) == 24
+
+    camera_id = int(cameras[7]["id"])
+    updated = db.update_camera_settings(
+        camera_id, threshold_pct=87, fps=7, resolution="960x540"
+    )
+    assert updated is not None
+    assert updated["threshold_pct"] == 87
+    assert updated["fps"] == 7
+    assert updated["resolution"] == "960x540"
+
+    reopened = Database(db_path)
+    saved = next(item for item in reopened.list_cameras() if int(item["id"]) == camera_id)
+    assert saved["threshold_pct"] == 87
+    assert saved["fps"] == 7
+    assert saved["resolution"] == "960x540"
+
+
 def test_access_request_permissions_are_not_granted_and_declined_request_can_resubmit(tmp_path: Path) -> None:
     db = Database(tmp_path / "access-requests.db")
     role = db.upsert_role(
