@@ -698,6 +698,8 @@ class CameraEngine:
         label: str = "",
         camera_id: int = 0,
         source: Any = None,
+        resolution: Tuple[int, int] = (1280, 720),
+        target_fps: int = 10,
     ) -> bool:
         if not _rec_det.CV2_OK:
             emit({"event": "camera_error", "camera_id": int(camera_id), "message": "OpenCV (cv2) ещё не установлен. Откройте «Система и БД» -> Установить пакеты."})
@@ -710,6 +712,8 @@ class CameraEngine:
         except (TypeError, ValueError):
             self.camera_index = -1
         self.threshold_pct = int(threshold_pct)
+        self.target_resolution = (max(320, int(resolution[0])), max(240, int(resolution[1])))
+        self.target_fps = max(1, min(15, int(target_fps)))
         self.camera_label = label.strip() or f"Камера #{self.camera_index if self.camera_index >= 0 else self.camera_id}"
         self.running = True
         self.thread = threading.Thread(target=self._loop, name=f"camera-{self.camera_id}", daemon=True)
@@ -921,8 +925,8 @@ class CameraEngine:
 
         with self.capture_lock:
             self.capture = cap
-        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, self.target_resolution[0])
+        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, self.target_resolution[1])
         if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
             try:
                 cap.set(cv2_mod.CAP_PROP_BUFFERSIZE, 1)
@@ -935,7 +939,7 @@ class CameraEngine:
 
         last_emit = 0.0
         read_failures = 0
-        frame_interval = 0.1  # 10 FPS; capture and inference stay bounded to the newest frame.
+        frame_interval = 1.0 / float(self.target_fps)  # No unbounded queue; each camera keeps only the newest capture frame.
         while self.running:
             loop_started = time.perf_counter()
             try:
@@ -953,8 +957,8 @@ class CameraEngine:
                             cap.release()
                             time.sleep(1.0)
                             continue
-                        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
-                        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
+                        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, self.target_resolution[0])
+                        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, self.target_resolution[1])
                         if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
                             try:
                                 cap.set(cv2_mod.CAP_PROP_BUFFERSIZE, 1)
@@ -1319,7 +1323,20 @@ def main() -> None:
         source = str(value if value is not None else "0").strip() or "0"
         return int(source) if source.isdigit() else source
 
-    def _start_camera_row(row: Dict[str, Any], threshold: int) -> bool:
+    def _camera_runtime_profile(camera_count: int) -> Tuple[Tuple[int, int], int]:
+        # Адаптируем нагрузку по количеству потоков, не ограничивая их число.
+        if camera_count <= 4:
+            return (1280, 720), 10
+        if camera_count <= 12:
+            return (960, 540), 6
+        return (640, 360), 4
+
+    def _start_camera_row(
+        row: Dict[str, Any],
+        threshold: int,
+        resolution: Optional[Tuple[int, int]] = None,
+        target_fps: Optional[int] = None,
+    ) -> bool:
         camera_id = int(row.get("id", 0))
         existing = camera_workers.get(camera_id)
         if existing and existing.running:
@@ -1338,6 +1355,8 @@ def main() -> None:
             label=label,
             camera_id=camera_id,
             source=source,
+            resolution=resolution or _camera_runtime_profile(max(1, len(camera_workers) + 1))[0],
+            target_fps=target_fps or _camera_runtime_profile(max(1, len(camera_workers) + 1))[1],
         ):
             return False
         camera_workers[camera_id] = engine
@@ -1361,8 +1380,9 @@ def main() -> None:
                 "id": 0, "name": f"Камера #{fallback_index}", "zone": "Локальная",
                 "source": str(fallback_index), "active": True,
             }]
+        resolution, target_fps = _camera_runtime_profile(len(rows))
         for row in rows:
-            _start_camera_row(row, threshold)
+            _start_camera_row(row, threshold, resolution, target_fps)
         _emit_camera_list()
 
     def _stop_all_cameras() -> None:
@@ -1929,7 +1949,8 @@ def main() -> None:
             if row is None:
                 emit({"event": "toast", "kind": "error", "message": "Камера не найдена в реестре."})
             else:
-                ok = _start_camera_row(row, int(req.get("threshold_pct", 68)))
+                resolution, target_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
+                ok = _start_camera_row(row, int(req.get("threshold_pct", 68)), resolution, target_fps)
                 emit({"event": "toast", "kind": "success" if ok else "error", "message": f"Камера {row['name']}: {'подключена' if ok else 'ошибка запуска'}."})
             _emit_camera_list()
             send_status()
