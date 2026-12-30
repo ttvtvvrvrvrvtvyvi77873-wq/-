@@ -89,6 +89,35 @@ def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) 
 
 
 
+def test_legacy_manager_account_survives_role_removal_for_control_plane(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-manager.db"
+    db = Database(db_path)
+    db.upsert_role("manager", "Legacy manager", permissions=["dashboard:read"])
+    db.create_user(
+        "Local", "Administrator", "local-admin@example.test", "LocalAdmin123!",
+        role="manager", account_status="approved",
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            ("legacy_fixed_roles_removed_v1",),
+        )
+
+    migrated = Database(db_path)
+    admin = next(user for user in migrated.list_users() if user["email"] == "local-admin@example.test")
+    assert admin["role"] == ""
+    assert admin["account_status"] == "approved"
+    assert all(role["name"] != "manager" for role in migrated.list_roles())
+
+
+def test_presence_tracker_deduplicates_same_person_across_camera_workers() -> None:
+    tracker = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
+    # Both camera workers receive the same shared tracker instance.
+    assert tracker.should_record("person:42", now_ts=100.0) is True
+    assert tracker.should_record("person:42", now_ts=101.0) is False
+    assert tracker.should_record("person:42", now_ts=113.0) is True
+
+
 def test_legacy_camera_schema_migrates_individual_settings_columns(tmp_path: Path) -> None:
     import sqlite3
 
