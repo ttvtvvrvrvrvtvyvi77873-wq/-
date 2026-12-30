@@ -890,7 +890,8 @@ class CameraEngine:
                         status="Неизвестный",
                         confidence_pct=conf,
                         latency_ms=lat,
-                        camera_id=self.camera_label,
+                        camera_id=str(self.camera_id),
+                        camera_label=self.camera_label,
                         snapshot_bgr=portrait,
                     )
                     emit(
