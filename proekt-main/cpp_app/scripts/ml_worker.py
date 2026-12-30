@@ -598,11 +598,12 @@ class CameraEngine:
         store: DesktopStore,
         detector: FaceDetectorHelper,
         recognition_semaphore: Optional[threading.Semaphore] = None,
+        presence_tracker: Optional[PresenceTracker] = None,
     ) -> None:
         self.store = store
         self.detector = detector
         self.recognition_semaphore = recognition_semaphore or threading.Semaphore(1)
-        self.presence = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
+        self.presence = presence_tracker or PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
         self.running = False
         self.camera_index = 0
         self.camera_id = 0
@@ -725,15 +726,19 @@ class CameraEngine:
     def stop(self) -> None:
         had_thread = self.thread is not None
         self.running = False
+        # Serialize release with cap.read(): never release an OpenCV handle
+        # while its owning worker is inside the backend read call.
         with self.capture_lock:
             cap = self.capture
-        if cap is not None:
-            try:
-                cap.release()
-            except Exception:
-                pass
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=3.0)
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+                self.capture = None
+        thread = self.thread
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
         self.thread = None
         if self.publish_desktop_frames:
             self._clear_web_state()
@@ -955,7 +960,10 @@ class CameraEngine:
         while self.running:
             loop_started = time.perf_counter()
             try:
-                ok, frame = cap.read()
+                with self.capture_lock:
+                    if not self.running:
+                        break
+                    ok, frame = cap.read()
                 if not ok or frame is None:
                     read_failures += 1
                     if read_failures >= 10 and self.running:
@@ -1272,7 +1280,10 @@ def main() -> None:
     cpu_count = os.cpu_count() or 2
     max_parallel_inference = max(1, min(3, cpu_count // 2))
     recognition_semaphore = threading.Semaphore(max_parallel_inference)
-    camera = CameraEngine(store, detector, recognition_semaphore)
+    # A person seen by multiple cameras must share one cooldown to avoid
+    # toggling their inside/outside state on every camera sighting.
+    shared_presence_tracker = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
+    camera = CameraEngine(store, detector, recognition_semaphore, shared_presence_tracker)
     camera_workers: Dict[int, CameraEngine] = {}
 
     def _emit_camera_list() -> None:
@@ -1321,7 +1332,7 @@ def main() -> None:
         selected_resolution = tuple(int(part) for part in profile_name.split("x"))
         selected_fps = min(max(1, int(row.get("fps", profile_fps) or profile_fps)), profile_fps)
         selected_threshold = max(45, min(96, int(row.get("threshold_pct", threshold) or threshold)))
-        engine = CameraEngine(store, FaceDetectorHelper(), recognition_semaphore)
+        engine = CameraEngine(store, FaceDetectorHelper(), recognition_semaphore, shared_presence_tracker)
         # Каждый поток публикует отдельный web bridge файл по своему camera_id.
         engine.publish_desktop_frames = True
         label = f"{row.get('name', f'Камера #{camera_id}')} · {row.get('zone', '')}".strip(" ·")
