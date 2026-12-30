@@ -150,7 +150,7 @@ struct AccountItem {
     std::string account_status;  // pending | approved | blocked
     std::string requested_role;
     std::string requested_role_label;
-    std::string requested_permissions;
+    std::vector<std::string> requested_permissions;
     std::string linked_person_name;
     std::string department;
 };
@@ -1538,7 +1538,7 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
         return;
     }
 
-    const int row_h = 84;
+    const int row_h = 100;
     const int max_scroll = std::max(0, static_cast<int>(st->accounts.size()) * (row_h + 8) - static_cast<int>(list_h));
     st->scroll_accounts = std::clamp(st->scroll_accounts, 0, max_scroll);
     g.SetClip(Gdiplus::RectF{shell.X + 14, list_top, shell.Width - 28, list_h});
@@ -1561,8 +1561,16 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
                                       L"  ·  Желаемая роль: " + utf8_to_wide(u.requested_role_label.empty() ? u.requested_role : u.requested_role_label);
             draw_text(g, meta, {row.X + 16, row.Y + 34, 340, 18}, 11.5f, gp_color(st->pal.tag_blue));
 
-            // Роль выбирается администратором из динамического каталога (вводом её кода).
-            const float by = row.Y + 48;
+            std::string requested_summary;
+            for (const auto& permission : u.requested_permissions) {
+                if (!requested_summary.empty()) requested_summary += " · ";
+                requested_summary += permission;
+            }
+            if (requested_summary.empty()) requested_summary = "Разрешения не запрошены";
+            draw_text(g, utf8_to_wide("Запрошенные права: " + requested_summary),
+                      {row.X + 16, row.Y + 53, row.Width - 280, 17}, 10.0f, gp_color(st->pal.text_muted));
+            // Роль выбирается администратором из динамического каталога Control Plane.
+            const float by = row.Y + 68;
             draw_button(g, st, {row.X + row.Width - 238, by, 112, 28}, L"Назначить роль", "assign_role", u.id, false, true);
             draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
             draw_button(g, st, {row.X + row.Width - 58, by, 54, 28}, L"Удал.", "delete_account", u.id, false, true);
@@ -2010,7 +2018,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             a.account_status = json_get_string(obj, "account_status", "approved");
             a.requested_role = json_get_string(obj, "requested_role");
             a.requested_role_label = json_get_string(obj, "requested_role_label");
-            a.requested_permissions = json_get_string(obj, "requested_permissions");
+            a.requested_permissions = json_get_string_array(obj, "requested_permissions");
             a.linked_person_name = json_get_string(obj, "linked_person_name");
             a.department = json_get_string(obj, "department");
             if (a.account_status == "pending") ++pending;
