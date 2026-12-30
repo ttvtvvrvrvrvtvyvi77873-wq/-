@@ -252,7 +252,7 @@ struct AppState {
     std::vector<AccountItem> accounts;
     std::string roles_summary;
     std::vector<CameraItem> cameras;
-    std::unordered_map<int, std::vector<char>> live_camera_frames;
+    std::unordered_map<int, std::vector<uint8_t>> live_camera_frames;
     std::unordered_map<int, bool> running_camera_ids;
     std::vector<AuditItem> audit;
     VaultInfo vault;
@@ -2155,7 +2155,10 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         if (!path.empty()) {
             std::ifstream in(std::filesystem::path(utf8_to_wide(path)), std::ios::binary);
             if (in.is_open()) {
-                std::vector<char> bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                std::vector<uint8_t> bytes;
+                for (std::istreambuf_iterator<char> it(in), end; it != end; ++it) {
+                    bytes.push_back(static_cast<uint8_t>(*it));
+                }
                 if (!bytes.empty()) {
                     st->live_camera_frames[camera_id] = bytes;
                     st->live_bmp = std::move(bytes);
