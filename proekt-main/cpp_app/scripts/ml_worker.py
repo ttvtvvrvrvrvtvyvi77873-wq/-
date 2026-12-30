@@ -591,9 +591,15 @@ class DesktopStore:
 class CameraEngine:
     """Живой захват веб-камеры OpenCV HD 720p + детекция + распознавание + BMP-кадры."""
 
-    def __init__(self, store: DesktopStore, detector: FaceDetectorHelper) -> None:
+    def __init__(
+        self,
+        store: DesktopStore,
+        detector: FaceDetectorHelper,
+        recognition_semaphore: Optional[threading.Semaphore] = None,
+    ) -> None:
         self.store = store
         self.detector = detector
+        self.recognition_semaphore = recognition_semaphore or threading.Semaphore(1)
         self.presence = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
         self.running = False
         self.camera_index = 0
@@ -767,6 +773,12 @@ class CameraEngine:
         return img
 
     def _detect_and_recognize(self, frame: Any, force_log: bool = False) -> Tuple[Any, int, str, str, int, int]:
+        # Ограничиваем число одновременных тяжёлых ML-инференсов, не ограничивая
+        # число подключённых камер. У каждой камеры остаётся только свежий кадр.
+        with self.recognition_semaphore:
+            return self._detect_and_recognize_locked(frame, force_log)
+
+    def _detect_and_recognize_locked(self, frame: Any, force_log: bool = False) -> Tuple[Any, int, str, str, int, int]:
         cv2_mod = _rec_det.cv2
         t0 = time.perf_counter()
         drawn = frame.copy()
@@ -786,7 +798,7 @@ class CameraEngine:
         for (x, y, w, h) in process_boxes:
             crop = frame[y : y + h, x : x + w]
             portrait = make_portrait_crop(frame, (x, y, w, h))
-            live = _rec_det.liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=0, require_blink=False)
+            live = _rec_det.liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=self.camera_id, require_blink=False)
             if live.get("spoof_by_size") or not live.get("alive", True):
                 color = (40, 40, 255)
                 label = "Спуфинг"
@@ -1288,7 +1300,10 @@ def main() -> None:
 
     detector = FaceDetectorHelper()
     store = DesktopStore(detector, shared_db)
-    camera = CameraEngine(store, detector)
+    cpu_count = os.cpu_count() or 2
+    max_parallel_inference = max(1, min(3, cpu_count // 2))
+    recognition_semaphore = threading.Semaphore(max_parallel_inference)
+    camera = CameraEngine(store, detector, recognition_semaphore)
     camera_workers: Dict[int, CameraEngine] = {}
 
     def _emit_camera_list() -> None:
@@ -1313,7 +1328,7 @@ def main() -> None:
             existing.stop()
         source = _camera_source(row.get("source", "0"))
         source_index = source if isinstance(source, int) else -1
-        engine = CameraEngine(store, FaceDetectorHelper())
+        engine = CameraEngine(store, FaceDetectorHelper(), recognition_semaphore)
         engine.publish_desktop_frames = not any(
             worker.running and worker.publish_desktop_frames
             for worker in camera_workers.values()
