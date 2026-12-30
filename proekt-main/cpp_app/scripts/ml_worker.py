@@ -1913,6 +1913,8 @@ def main() -> None:
             cam_idx = int(req.get("camera_index", 0))
             thr = int(req.get("threshold_pct", 68))
             _start_all_cameras(thr, cam_idx)
+            shared_db.log_admin_action("local-admin@control-plane", "Запустил все активные камеры", "bi-camera-video", "success")
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             send_status()
 
         elif cmd == "connect_camera":
@@ -1923,14 +1925,22 @@ def main() -> None:
             else:
                 resolution, target_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
                 ok = _start_camera_row(row, int(req.get("threshold_pct", 68)), resolution, target_fps)
+                if ok:
+                    shared_db.log_admin_action("local-admin@control-plane", f"Подключил камеру «{row['name']}»", "bi-camera-video", "success")
                 emit({"event": "toast", "kind": "success" if ok else "error", "message": f"Камера {row['name']}: {'подключена' if ok else 'ошибка запуска'}."})
             _emit_camera_list()
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             send_status()
 
         elif cmd == "disconnect_camera":
             camera_id = int(req.get("id", 0))
+            row = next((item for item in cam_registry.list_cameras() if int(item["id"]) == camera_id), None)
+            was_running = camera_id in camera_workers
             _stop_camera_row(camera_id)
+            if was_running and row:
+                shared_db.log_admin_action("local-admin@control-plane", f"Отключил камеру «{row['name']}»", "bi-camera-video-off", "warning")
             _emit_camera_list()
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             send_status()
 
         elif cmd == "update_camera_settings":
@@ -1948,7 +1958,9 @@ def main() -> None:
                     _stop_camera_row(camera_id)
                     resolution, target_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
                     _start_camera_row(updated, updated["threshold_pct"], resolution, target_fps)
+                shared_db.log_admin_action("local-admin@control-plane", f"Изменил настройки камеры «{updated['name']}»", "bi-sliders", "primary")
                 _emit_camera_list()
+                emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
                 emit({"event": "toast", "kind": "success", "message": f"Настройки камеры «{updated['name']}» сохранены."})
             except (ValueError, TypeError) as exc:
                 emit({"event": "toast", "kind": "error", "message": str(exc)})
@@ -1975,6 +1987,8 @@ def main() -> None:
 
         elif cmd == "stop_camera":
             _stop_all_cameras()
+            shared_db.log_admin_action("local-admin@control-plane", "Остановил все камеры", "bi-camera-video-off", "warning")
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             send_status()
 
         elif cmd == "snap_recognize":
