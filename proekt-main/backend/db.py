@@ -164,9 +164,11 @@ class Database:
                     last_name TEXT NOT NULL,
                     email TEXT NOT NULL UNIQUE,
                     phone TEXT DEFAULT '',
-                    role TEXT NOT NULL DEFAULT 'employee',
-                    account_status TEXT NOT NULL DEFAULT 'approved',
-                    requested_role TEXT NOT NULL DEFAULT 'employee',
+                    role TEXT NOT NULL DEFAULT '',
+                    account_status TEXT NOT NULL DEFAULT 'pending',
+                    requested_role TEXT NOT NULL DEFAULT '',
+                    requested_role_label TEXT NOT NULL DEFAULT '',
+                    requested_permissions_json TEXT NOT NULL DEFAULT '[]',
                     linked_person_name TEXT DEFAULT '',
                     password_hash TEXT NOT NULL,
                     created_at TEXT NOT NULL
@@ -384,26 +386,6 @@ class Database:
                     ),
                 )
 
-            count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-            env_email = os.environ.get("FACEACCESS_ADMIN_EMAIL", "").strip()
-            env_pass = os.environ.get("FACEACCESS_ADMIN_PASSWORD", "").strip()
-            if count == 0 and env_email and env_pass:
-                conn.execute(
-                    """
-                    INSERT INTO users (first_name, last_name, email, phone, role, account_status, requested_role, linked_person_name, password_hash, created_at)
-                    VALUES (?, ?, ?, ?, ?, 'approved', 'manager', '', ?, ?)
-                    """,
-                    (
-                        "Руководитель",
-                        "Системы",
-                        env_email.lower(),
-                        "",
-                        "manager",
-                        hash_password(env_pass),
-                        now,
-                    ),
-                )
-                logger.info("Создан начальный руководитель из .env: %s", env_email.lower())
             self._seed_permission_catalog(conn)
 
     def _seed_permission_catalog(self, conn: sqlite3.Connection) -> None:
@@ -433,54 +415,8 @@ class Database:
                 (code, label),
             )
 
-        # Стартовые шаблоны создаются только при первом создании БД.
-        # После этого роли полностью динамические: администратор может менять
-        # разрешения и удалять незащищённые шаблоны; удалённые роли не воскрешаются.
-        # При обновлении существующей БД пользовательские роли и назначения сохраняются.
-        starter_roles = {
-            "manager": (
-                "Администратор", "Полный рабочий доступ и управление ролями",
-                ["dashboard:read", "schedule:read", "schedule:write", "analytics:read",
-                 "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
-                 "people:read", "notifications:read", "profile:self", "roles:manage"],
-                ["dashboard", "schedule", "analytics", "reports", "attendance", "people",
-                 "notifications", "profile", "roles"], "index.html", False,
-            ),
-            "security": (
-                "Охрана", "Камеры и контроль проходов",
-                ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout",
-                 "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"],
-                ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False,
-            ),
-            "employee": (
-                "Сотрудник", "Личные данные и история проходов",
-                ["dashboard:self", "attendance:read_self", "profile:self"],
-                ["dashboard", "attendance", "profile"], "index.html", True,
-            ),
-            "staff": (
-                "Персонал", "Персональный статус и профиль",
-                ["dashboard:self", "attendance:read_self", "profile:self"],
-                ["dashboard", "profile"], "index.html", True,
-            ),
-        }
-        # Наличие защищённой bootstrap-роли означает, что это уже не первичная
-        # установка. Не восстанавливаем удалённые администратором starter-роли.
-        fresh_install = conn.execute("SELECT 1 FROM roles WHERE name = 'manager'").fetchone() is None
-        if fresh_install:
-            for name, (label, description, permissions, pages, landing, self_scoped) in starter_roles.items():
-                conn.execute(
-                    "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
-                    (name, label, description, landing, json.dumps(pages, ensure_ascii=False), int(self_scoped)),
-                )
-                for code in permissions:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                        (name, code),
-                    )
-
-    # ------------------------------------------------------------------
-    # 1. Пользователи, заявки на доступ и RBAC
-    # ------------------------------------------------------------------
+        # Роли намеренно не создаются автоматически. Их создаёт администратор
+        # исключительно в Control Plane; Data Plane не получает bootstrap-роль.
 
     def has_any_user(self) -> bool:
         with self._lock, self._connect() as conn:
@@ -533,23 +469,28 @@ class Database:
         last_name: str,
         email: str,
         password: str,
-        requested_role: str = "employee",
+        requested_role: str = "",
         phone: str = "",
         linked_person_name: str = "",
+        requested_permissions: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
-        """Создаёт заявку со статусом `pending` — вход откроется после одобрения в Cerberus.exe."""
+        """Создаёт pending-заявку. Запрошенные права являются пожеланием, не grant."""
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
-        return self.create_user(
-            first_name=first_name,
-            last_name=last_name,
-            email=email,
-            password=password,
-            role="employee",
-            phone=phone,
-            account_status=AccountStatus.PENDING.value,
-            requested_role=requested_role,
-            linked_person_name=linked,
-        )
+        requested = list(dict.fromkeys(str(x).strip() for x in (requested_permissions or []) if str(x).strip()))
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO users
+                (first_name, last_name, email, phone, role, account_status, requested_role,
+                 requested_role_label, requested_permissions_json, linked_person_name, password_hash, created_at)
+                VALUES (?, ?, ?, ?, '', 'pending', '', ?, ?, ?, ?, ?)
+                """,
+                (first_name.strip(), last_name.strip(), email.strip().lower(), phone.strip(),
+                 str(requested_role or "").strip()[:80],
+                 json.dumps(requested, ensure_ascii=False), linked, hash_password(password), _utc_iso()),
+            )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return self._user_public(row)
 
     def approve_user(
         self,
@@ -947,8 +888,6 @@ class Database:
         if len(clean_label) > 80:
             raise ValueError("Название роли слишком длинное (макс. 80 символов).")
         normalized_permissions = list(dict.fromkeys(str(code).strip() for code in (permissions or []) if str(code).strip()))
-        if clean == "manager" and permissions is not None and "roles:manage" not in normalized_permissions:
-            raise ValueError("Нельзя лишить системную роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
             if permissions is not None:
                 allowed = {str(row["code"]) for row in conn.execute("SELECT code FROM permissions").fetchall()}
@@ -992,8 +931,6 @@ class Database:
         with self._lock, self._connect() as conn:
             if conn.execute("SELECT 1 FROM users WHERE role = ? LIMIT 1", (clean,)).fetchone():
                 raise ValueError("Нельзя удалить роль, пока она назначена пользователям. Сначала переназначьте их.")
-            if clean == "manager":
-                raise ValueError("Нельзя удалить базовую роль первого администратора.")
             cur = conn.execute("DELETE FROM roles WHERE name = ?", (clean,))
             return cur.rowcount > 0
 
