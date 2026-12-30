@@ -140,13 +140,13 @@ def infer_base_category(group_name: str, user_role: str = "") -> str:
         return "Школьники"
     if _CLASS_NUMBER_RE.search(low) and not any(tok in low for tok in ("кпп", "кам", "этаж", "каб")):
         return "Школьники"
-    if any(tok in low for tok in ("охран", "кпп", "вахт", "безопас", "пост")):
+    if any(tok in low for tok in ("охран", "кпп", "вахт", "безопас", "security")) or re.search(r"(?<![а-яё])пост(?![а-яё])", low):
         return "Охранник"
-    if any(tok in low for tok in ("начальн", "директ", "руковод", "завуч", "админ")):
+    if any(tok in low for tok in ("начальн", "директ", "руковод", "завуч", "админ", "manager")):
         return "Начальник"
-    if any(tok in low for tok in ("персонал", "убор", "техн", "столов", "повар", "хоз")):
+    if any(tok in low for tok in ("персонал", "убор", "техн", "столов", "повар", "хоз", "staff")):
         return "Персонал"
-    if any(tok in low for tok in ("сотруд", "учител", "препод", "педагог", "офис", "бухг", "отдел")):
+    if any(tok in low for tok in ("сотруд", "учител", "препод", "педагог", "офис", "бухг", "отдел", "employee")):
         return "Сотрудники"
 
     return "Сотрудники"
