@@ -24,6 +24,9 @@ int main() {
     const auto light_p = get_theme_palette(ThemeMode::Light);
     assert(dark_p.use_dark_titlebar == true);
     assert(light_p.use_dark_titlebar == false);
+    assert(parse_theme("") == ThemeMode::Dark);
+    assert(parse_theme("invalid") == ThemeMode::Dark);
+    assert(parse_theme("light") == ThemeMode::Light);
     assert(dark_p.window_bg.r != light_p.window_bg.r);
     assert(dark_p.sidebar_bg.r != light_p.sidebar_bg.r);
     assert(dark_p.border_active.g > 200);
