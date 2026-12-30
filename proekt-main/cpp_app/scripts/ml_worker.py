@@ -730,14 +730,22 @@ class CameraEngine:
         self.connected = False
         # Serialize release with cap.read(): never release an OpenCV handle
         # while its owning worker is inside the backend read call.
-        with self.capture_lock:
-            cap = self.capture
-            if cap is not None:
-                try:
-                    cap.release()
-                except Exception:
-                    pass
-                self.capture = None
+        # A backend may block in cap.read(). Bound lock acquisition so
+        # the UI/worker command never hangs behind a disconnected device.
+        # If the read still owns the lock, it will observe running=False and
+        # release its own capture when it returns.
+        acquired = self.capture_lock.acquire(timeout=1.0)
+        if acquired:
+            try:
+                cap = self.capture
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    self.capture = None
+            finally:
+                self.capture_lock.release()
         thread = self.thread
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=5.0)
