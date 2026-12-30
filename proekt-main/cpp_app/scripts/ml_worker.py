@@ -1094,31 +1094,28 @@ class CameraEngine:
 
 
 def install_python_deps_async(on_reloaded: Any = None) -> None:
-    """Устанавливает бинарные пакеты opencv-python, numpy, pillow, flask, psutil."""
+    """Устанавливает полный закреплённый runtime из корневого requirements.txt."""
 
     def _run() -> None:
         global CV2_OK, NP_OK, PIL_OK, Image, ImageDraw, ImageFont
         emit({"event": "install_started"})
-        emit_log(f"[Установка] Установка готовых пакетов через {sys.executable}...")
-        pkgs = ["opencv-python", "numpy", "pillow", "flask", "psutil"]
-        cmd = [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--prefer-binary",
-            "--only-binary=:all:",
-            "--disable-pip-version-check",
-            "--progress-bar",
-            "off",
-            *pkgs,
-        ]
+        requirements = REPO_ROOT / "requirements.txt"
+        if not requirements.is_file():
+            emit_log(f"[Установка] Не найден файл зависимостей: {requirements}")
+            emit({"event": "install_done", "ok": False})
+            return
+        emit_log(f"[Установка] Установка полного runtime из {requirements.name} через {sys.executable}...")
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PIP_PROGRESS_BAR"] = "off"
+        command = [
+            sys.executable, "-m", "pip", "install", "--prefer-binary",
+            "--disable-pip-version-check", "--progress-bar", "off",
+            "-r", str(requirements),
+        ]
         try:
             proc = subprocess.Popen(
-                cmd,
+                command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -1134,92 +1131,47 @@ def install_python_deps_async(on_reloaded: Any = None) -> None:
                     emit_log("[pip] " + clean)
             rc = proc.wait()
             if rc != 0:
-                emit_log("[Установка] Повтор без строгого binary-only фильтра...")
-                proc2 = subprocess.Popen(
-                    [sys.executable, "-m", "pip", "install", "--prefer-binary", "--disable-pip-version-check", "--progress-bar", "off", *pkgs],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    encoding="utf-8",
-                    errors="replace",
-                    env=env,
-                )
-                assert proc2.stdout is not None
-                for line in proc2.stdout:
-                    clean = line.strip()
-                    if clean:
-                        emit_log("[pip] " + clean)
-                rc = proc2.wait()
-
-            if rc == 0:
-                importlib.invalidate_caches()
-                CV2_OK, NP_OK = _rec_det.refresh_cv_runtime()
-                try:
-                    from PIL import Image as _Img, ImageDraw as _Draw, ImageFont as _Font  # type: ignore
-
-                    Image, ImageDraw, ImageFont = _Img, _Draw, _Font
-                    PIL_OK = True
-                except Exception:
-                    pass
-                if callable(on_reloaded):
-                    on_reloaded()
-                # Доустанавливаем SDK Yandex Cloud YDB с IAM/RSA-2048 зависимостями (ydb[yc], pyjwt, cryptography)
-                try:
-                    emit_log("[Установка] Установка драйвера Yandex Cloud YDB (ydb[yc] + pyjwt + cryptography)...")
-                    ydb_rc = subprocess.run(
-                        [
-                            sys.executable,
-                            "-m",
-                            "pip",
-                            "install",
-                            "--prefer-binary",
-                            "--disable-pip-version-check",
-                            "--progress-bar",
-                            "off",
-                            "ydb[yc]",
-                            "pyjwt",
-                            "cryptography",
-                        ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=180,
-                        check=False,
-                        env=env,
-                    ).returncode
-                    if ydb_rc != 0:
-                        subprocess.run(
-                            [
-                                sys.executable,
-                                "-m",
-                                "pip",
-                                "install",
-                                "--prefer-binary",
-                                "--disable-pip-version-check",
-                                "--progress-bar",
-                                "off",
-                                "ydb",
-                                "pyjwt",
-                                "cryptography",
-                            ],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=180,
-                            check=False,
-                            env=env,
-                        )
-                except Exception:
-                    pass
-                emit_log("[Установка] Готово! OpenCV + Flask + Psutil + Yandex YDB активны.")
-                emit({"event": "install_done", "ok": True})
-            else:
-                emit_log(f"[Установка] Ошибка pip (код {rc}).")
+                emit_log(f"[Установка] pip завершился с кодом {rc}.")
                 emit({"event": "install_done", "ok": False})
+                return
+
+            importlib.invalidate_caches()
+            CV2_OK, NP_OK = _rec_det.refresh_cv_runtime()
+            try:
+                from PIL import Image as _Img, ImageDraw as _Draw, ImageFont as _Font  # type: ignore
+                Image, ImageDraw, ImageFont = _Img, _Draw, _Font
+                PIL_OK = True
+            except Exception:
+                PIL_OK = False
+
+            # YDB SDK устанавливается только когда он выбран в конфигурации.
+            if get_config().db_backend in {"ydb", "yandex_ydb"}:
+                emit_log("[Установка] Установка Yandex Cloud YDB SDK...")
+                ydb_proc = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--prefer-binary",
+                     "--disable-pip-version-check", "--progress-bar", "off",
+                     "ydb[yc]", "pyjwt", "cryptography"],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                    timeout=240, check=False, env=env,
+                )
+                for line in (ydb_proc.stdout or "").splitlines():
+                    if line.strip():
+                        emit_log("[pip] " + line.strip())
+                if ydb_proc.returncode != 0:
+                    emit_log("[Установка] YDB SDK не установлен; проверьте сеть и конфигурацию YDB.")
+                    emit({"event": "install_done", "ok": False})
+                    return
+
+            if callable(on_reloaded):
+                on_reloaded()
+            emit_log("[Установка] Полный runtime Cerberus установлен и проверен.")
+            emit({"event": "install_done", "ok": True})
         except Exception as exc:
             emit_log(f"[Установка] Исключение: {exc}")
             emit({"event": "install_done", "ok": False})
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=_run, name="cerberus-dependency-installer", daemon=True).start()
 
 
 def ingest_web_inbox_once(
