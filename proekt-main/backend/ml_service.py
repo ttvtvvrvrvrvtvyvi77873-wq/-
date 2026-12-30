@@ -153,15 +153,25 @@ class MLService:
             if not camera_id:
                 continue
             desired.add(camera_id)
-            self.registry.register_camera(
-                CameraConfig(
-                    camera_id=camera_id,
-                    location=str(row.get("name") or f"Камера {camera_id}"),
-                    zone=str(row.get("zone") or "default"),
-                    is_active=bool(row.get("active", True)),
-                    stream_url=str(row.get("source") or ""),
+            existing = self.registry.get_camera(camera_id)
+            db_active = bool(row.get("active", True))
+            if existing is not None:
+                existing.location = str(row.get("name") or f"Камера {camera_id}")
+                existing.zone = str(row.get("zone") or "default")
+                existing.stream_url = str(row.get("source") or "")
+                if not db_active:
+                    existing.is_active = False
+                self.registry.register_camera(existing)
+            else:
+                self.registry.register_camera(
+                    CameraConfig(
+                        camera_id=camera_id,
+                        location=str(row.get("name") or f"Камера {camera_id}"),
+                        zone=str(row.get("zone") or "default"),
+                        is_active=db_active,
+                        stream_url=str(row.get("source") or ""),
+                    )
                 )
-            )
         for existing in self.registry.list_cameras():
             if existing.camera_id not in desired:
                 self.registry.unregister_camera(existing.camera_id)
@@ -289,6 +299,7 @@ class MLService:
            уведомление при опоздании. Если лицо неизвестно -> создаёт уведомление тревоги.
         """
         self._sync_camera_registry()
+        self.health.heartbeat(str(camera_id))
         settings = self.db.get_all_settings()
         rec_cfg = settings.get("recognition", {})
         templates = settings.get("notification_templates", {})
