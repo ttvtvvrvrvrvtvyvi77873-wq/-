@@ -133,31 +133,23 @@ def hhmm_to_minutes(hhmm: str) -> int:
 
 
 def infer_base_category(group_name: str, user_role: str = "") -> str:
-    """Подбирает ближайший базовый шаблон расписания для группы или роли."""
+    """Подбирает шаблон расписания по группе; legacy user_role игнорируется."""
     low = str(group_name or "").strip().lower()
-    role = str(user_role or "").strip().lower()
 
     if any(tok in low for tok in ("школ", "учен", "класс", "лице", "гимназ", "студент", "группа ")):
         return "Школьники"
     if _CLASS_NUMBER_RE.search(low) and not any(tok in low for tok in ("кпп", "кам", "этаж", "каб")):
         return "Школьники"
-    if any(tok in low for tok in ("охран", "кпп", "вахт", "безопас", "пост", "security")):
+    if any(tok in low for tok in ("охран", "кпп", "вахт", "безопас", "пост")):
         return "Охранник"
-    if any(tok in low for tok in ("начальн", "директ", "руковод", "завуч", "админ", "manager")):
+    if any(tok in low for tok in ("начальн", "директ", "руковод", "завуч", "админ")):
         return "Начальник"
-    if any(tok in low for tok in ("персонал", "убор", "техн", "столов", "повар", "хоз", "staff")):
+    if any(tok in low for tok in ("персонал", "убор", "техн", "столов", "повар", "хоз")):
         return "Персонал"
-    if any(tok in low for tok in ("сотруд", "учител", "препод", "педагог", "офис", "бухг", "отдел", "employee")):
+    if any(tok in low for tok in ("сотруд", "учител", "препод", "педагог", "офис", "бухг", "отдел")):
         return "Сотрудники"
 
-    role_map = {
-        "security": "Охранник",
-        "manager": "Начальник",
-        "admin": "Начальник",
-        "staff": "Персонал",
-        "employee": "Сотрудники",
-    }
-    return role_map.get(role, "Сотрудники")
+    return "Сотрудники"
 
 
 def normalize_week_days(
