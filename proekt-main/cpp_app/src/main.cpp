@@ -1325,9 +1325,9 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
     // Нижняя панель кнопок управления
     const float btn_y = shell.Y + shell.Height - 54;
     if (st->camera_running) {
-        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Остановить камеру", "stop_camera", 0, false, true);
+        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Остановить все", "stop_camera", 0, false, true);
     } else {
-        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Запустить камеру", "start_camera", 0, true, false);
+        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Запустить все камеры", "start_camera", 0, true, false);
     }
     draw_button(g, st, {shell.X + 212, btn_y, 162, 38}, L"Распознать кадр", "snap_recognize", 0);
     draw_button(g, st, {shell.X + 386, btn_y, 186, 38}, L"+ Сфотать в базу", "add_person_camera", 0);
@@ -1649,15 +1649,20 @@ void render_page_cameras(Gdiplus::Graphics& g, AppState* st, float x, float y, f
         if (ry + row_h >= list_top && ry <= list_top + list_h) {
             const Gdiplus::RectF row{shell.X + 20, ry, shell.Width - 40, static_cast<float>(row_h)};
             const bool is_selected_cam = (cam.source == std::to_string(st->cfg.camera_index));
-            fill_round_rect(g, row, 14.0f, gp_color(is_selected_cam ? st->pal.card_selected : st->pal.window_bg));
-            stroke_round_rect(g, row, 14.0f, gp_color(is_selected_cam ? st->pal.border_active : st->pal.border), is_selected_cam ? 1.5f : 1.0f);
+            fill_round_rect(g, row, 14.0f, gp_color(cam.running ? st->pal.card_selected : st->pal.window_bg));
+            stroke_round_rect(g, row, 14.0f, gp_color(cam.running ? st->pal.border_active : st->pal.border), cam.running ? 1.5f : 1.0f);
 
-            draw_text(g, utf8_to_wide(cam.name), {row.X + 18, row.Y + 12, row.Width - 260, 22}, 15.0f, gp_color(st->pal.text_primary), true);
-            const std::wstring info = L"Зона: " + utf8_to_wide(cam.zone) + L"   ·   Источник: " + utf8_to_wide(cam.source);
-            draw_text(g, info, {row.X + 18, row.Y + 38, row.Width - 260, 18}, 12.0f, gp_color(st->pal.tag_blue));
+            draw_text(g, utf8_to_wide(cam.name), {row.X + 18, row.Y + 12, row.Width - 285, 22}, 15.0f, gp_color(st->pal.text_primary), true);
+            const std::wstring info = L"Зона: " + utf8_to_wide(cam.zone) + L"   ·   Источник: " + utf8_to_wide(cam.source) +
+                                      (cam.running ? L"   ·   ПОДКЛЮЧЕНА" : L"   ·   ОТКЛЮЧЕНА");
+            draw_text(g, info, {row.X + 18, row.Y + 38, row.Width - 285, 18}, 12.0f, gp_color(cam.running ? st->pal.tag_green : st->pal.tag_blue));
 
-            draw_button(g, st, {row.X + row.Width - 208, row.Y + 20, 108, 32}, is_selected_cam ? L"Активна" : L"Выбрать", "select_camera_item", cam.id, is_selected_cam);
-            draw_button(g, st, {row.X + row.Width - 92, row.Y + 20, 76, 32}, L"Удалить", "delete_camera", cam.id, false, true);
+            draw_button(g, st, {row.X + row.Width - 270, row.Y + 20, 76, 32},
+                        is_selected_cam ? L"Выбрана" : L"Выбрать", "select_camera_item", cam.id, is_selected_cam);
+            draw_button(g, st, {row.X + row.Width - 184, row.Y + 20, 92, 32},
+                        cam.running ? L"Отключить" : L"Подключить",
+                        cam.running ? "disconnect_camera" : "connect_camera", cam.id, false, cam.running);
+            draw_button(g, st, {row.X + row.Width - 82, row.Y + 20, 66, 32}, L"Удалить", "delete_camera", cam.id, false, true);
         }
         ry += row_h + 8;
     }
@@ -2138,7 +2143,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         if (!path.empty()) {
             std::ifstream in(std::filesystem::path(utf8_to_wide(path)), std::ios::binary);
             if (in.is_open()) {
-                std::vector<char> bytes(std::istreambuf_iterator<char>(in), {});
+                std::vector<char> bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
                 if (!bytes.empty()) {
                     st->live_camera_frames[camera_id] = bytes;
                     st->live_bmp = std::move(bytes);
@@ -2314,6 +2319,10 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
                 "\",\"zone\":\"" + json_escape(wide_to_utf8(d.val2)) +
                 "\",\"source\":\"" + json_escape(wide_to_utf8(d.val3.empty() ? L"0" : d.val3)) + "\"}");
         }
+    } else if (action == "connect_camera") {
+        st->bridge->send_command("{\"cmd\":\"connect_camera\",\"id\":" + std::to_string(payload) + "}");
+    } else if (action == "disconnect_camera") {
+        st->bridge->send_command("{\"cmd\":\"disconnect_camera\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "delete_camera") {
         st->bridge->send_command("{\"cmd\":\"delete_camera\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "select_camera_item") {
