@@ -138,6 +138,7 @@ struct JournalItem {
     int confidence_pct = 0;
     int latency_ms = 0;
     std::string camera_id;
+    std::string camera_label;
     std::string photo_path;
 };
 
@@ -2039,7 +2040,8 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             j.status = json_get_string(obj, "status");
             j.confidence_pct = json_get_int(obj, "confidence_pct");
             j.latency_ms = json_get_int(obj, "latency_ms");
-            j.camera_id = json_get_string(obj, "camera_id", "Камера #0");
+            j.camera_id = json_get_string(obj, "camera_id", "0");
+            j.camera_label = json_get_string(obj, "camera_label", j.camera_id);
             j.photo_path = json_get_string(obj, "photo_path");
             st->journal.push_back(std::move(j));
         }
