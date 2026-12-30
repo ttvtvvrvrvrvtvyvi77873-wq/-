@@ -10,7 +10,7 @@
 3. `backend/app.py` (Data Plane) —
    - раздача статики (`index.html`, `css/style.css`, `js/main.js`, `manifest.json`) с правильными MIME;
    - блокировка всех админ-изменений с веб-сайта (`403 Control Plane Only`);
-   - строгая изоляция ролей (`manager`, `security`, `employee`, `staff`);
+   - строгая изоляция по выданным разрешениям;
    - персональная область видимости (`employee` и `staff` видят ТОЛЬКО свои записи).
 
 Запуск:
@@ -70,7 +70,7 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "analytics_operator", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "control_plane_roles"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+    _grant(db, "analytics_operator", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", ""], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
 def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) -> None:
@@ -79,7 +79,7 @@ def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) 
 
     assert db.list_roles() == []
     assert db.has_any_user() is False
-    assert "control_plane_roles" not in {item["code"] for item in db.list_permissions()}
+    assert "" not in {item["code"] for item in db.list_permissions()}
 
     reopened = Database(db_path)
     assert reopened.list_roles() == []
