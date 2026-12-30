@@ -232,6 +232,9 @@ class Database:
                     zone TEXT NOT NULL DEFAULT 'Главный вход',
                     source TEXT NOT NULL DEFAULT '0',
                     active INTEGER NOT NULL DEFAULT 1,
+                    threshold_pct INTEGER NOT NULL DEFAULT 68,
+                    fps INTEGER NOT NULL DEFAULT 10,
+                    resolution TEXT NOT NULL DEFAULT '1280x720',
                     created_at TEXT NOT NULL
                 );
 
@@ -331,6 +334,14 @@ class Database:
                 conn.execute("ALTER TABLE people ADD COLUMN last_action TEXT DEFAULT ''")
             if "photo_path" not in people_cols:
                 conn.execute("ALTER TABLE people ADD COLUMN photo_path TEXT DEFAULT ''")
+
+            camera_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cameras)").fetchall()}
+            if "threshold_pct" not in camera_cols:
+                conn.execute("ALTER TABLE cameras ADD COLUMN threshold_pct INTEGER NOT NULL DEFAULT 68")
+            if "fps" not in camera_cols:
+                conn.execute("ALTER TABLE cameras ADD COLUMN fps INTEGER NOT NULL DEFAULT 10")
+            if "resolution" not in camera_cols:
+                conn.execute("ALTER TABLE cameras ADD COLUMN resolution TEXT NOT NULL DEFAULT '1280x720'")
 
             session_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "revoked_reason" not in session_cols:
@@ -821,13 +832,28 @@ class Database:
                     "zone": r["zone"],
                     "source": r["source"],
                     "active": bool(r["active"]),
+                    "threshold_pct": int(r["threshold_pct"] or 68),
+                    "fps": int(r["fps"] or 10),
+                    "resolution": str(r["resolution"] or "1280x720"),
                     "created_at": r["created_at"],
                 }
                 for r in rows
             ]
 
-    def add_camera(self, name: str, zone: str = "Главный вход", source: str = "0", active: bool = True) -> Dict[str, Any]:
-        return self.upsert_camera(name=name, zone=zone, source=source, active=active)
+    def add_camera(
+        self,
+        name: str,
+        zone: str = "Главный вход",
+        source: str = "0",
+        active: bool = True,
+        threshold_pct: int = 68,
+        fps: int = 10,
+        resolution: str = "1280x720",
+    ) -> Dict[str, Any]:
+        return self.upsert_camera(
+            name=name, zone=zone, source=source, active=active,
+            threshold_pct=threshold_pct, fps=fps, resolution=resolution,
+        )
 
     def upsert_camera(
         self,
@@ -836,19 +862,27 @@ class Database:
         source: str = "0",
         active: bool = True,
         camera_id: Optional[int] = None,
+        threshold_pct: int = 68,
+        fps: int = 10,
+        resolution: str = "1280x720",
     ) -> Dict[str, Any]:
+        threshold_pct = max(45, min(96, int(threshold_pct)))
+        fps = max(1, min(15, int(fps)))
+        resolution = str(resolution or "1280x720").strip().lower()
+        if resolution not in {"1280x720", "960x540", "640x360"}:
+            resolution = "1280x720"
         now = _utc_iso()
         with self._lock, self._connect() as conn:
             if camera_id is not None:
                 conn.execute(
-                    "UPDATE cameras SET name=?, zone=?, source=?, active=? WHERE id=?",
-                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, int(camera_id)),
+                    "UPDATE cameras SET name=?, zone=?, source=?, active=?, threshold_pct=?, fps=?, resolution=? WHERE id=?",
+                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, threshold_pct, fps, resolution, int(camera_id)),
                 )
                 cid = int(camera_id)
             else:
                 cur = conn.execute(
-                    "INSERT INTO cameras (name, zone, source, active, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, now),
+                    "INSERT INTO cameras (name, zone, source, active, threshold_pct, fps, resolution, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, threshold_pct, fps, resolution, now),
                 )
                 cid = cur.lastrowid
             r = conn.execute("SELECT * FROM cameras WHERE id = ?", (cid,)).fetchone()
@@ -858,7 +892,38 @@ class Database:
                 "zone": r["zone"],
                 "source": r["source"],
                 "active": bool(r["active"]),
+                "threshold_pct": int(r["threshold_pct"] or 68),
+                "fps": int(r["fps"] or 10),
+                "resolution": str(r["resolution"] or "1280x720"),
                 "created_at": r["created_at"],
+            }
+
+    def update_camera_settings(
+        self,
+        camera_id: int,
+        threshold_pct: Optional[int] = None,
+        fps: Optional[int] = None,
+        resolution: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM cameras WHERE id = ?", (int(camera_id),)).fetchone()
+            if row is None:
+                return None
+            new_threshold = max(45, min(96, int(threshold_pct if threshold_pct is not None else row["threshold_pct"])))
+            new_fps = max(1, min(15, int(fps if fps is not None else row["fps"])))
+            new_resolution = str(resolution if resolution is not None else row["resolution"] or "1280x720").strip().lower()
+            if new_resolution not in {"1280x720", "960x540", "640x360"}:
+                raise ValueError("Разрешение должно быть 1280x720, 960x540 или 640x360.")
+            conn.execute(
+                "UPDATE cameras SET threshold_pct=?, fps=?, resolution=? WHERE id=?",
+                (new_threshold, new_fps, new_resolution, int(camera_id)),
+            )
+            updated = conn.execute("SELECT * FROM cameras WHERE id = ?", (int(camera_id),)).fetchone()
+            return {
+                "id": updated["id"], "name": updated["name"], "zone": updated["zone"],
+                "source": updated["source"], "active": bool(updated["active"]),
+                "threshold_pct": int(updated["threshold_pct"]), "fps": int(updated["fps"]),
+                "resolution": str(updated["resolution"]), "created_at": updated["created_at"],
             }
 
     def delete_camera(self, camera_id: int) -> bool:
