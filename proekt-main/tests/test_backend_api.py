@@ -86,6 +86,54 @@ def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) 
     assert reopened.has_any_user() is False
 
 
+
+def test_access_request_permissions_are_not_granted_and_declined_request_can_resubmit(tmp_path: Path) -> None:
+    db = Database(tmp_path / "access-requests.db")
+    role = db.upsert_role(
+        "camera_viewer", "Оператор просмотра",
+        pages=["camera", "profile"],
+        permissions=["camera:view", "profile:self"],
+    )
+    assert role["name"] == "camera_viewer"
+
+    request = db.request_user_access(
+        first_name="Ирина",
+        last_name="Тестова",
+        email="irina@example.test",
+        password="InitialPass123!",
+        requested_role="Оператор камер",
+        requested_permissions=["camera:view", "profile:self"],
+    )
+    assert request["account_status"] == "pending"
+    assert request["role"] == ""
+    assert request["permissions"] == []
+    assert request["requested_role_label"] == "Оператор камер"
+    assert set(request["requested_permissions"]) == {"camera:view", "profile:self"}
+
+    declined = db.decline_user(request["id"])
+    assert declined is not None and declined["account_status"] == "declined"
+
+    resubmitted = db.request_user_access(
+        first_name="Ирина",
+        last_name="Тестова",
+        email="irina@example.test",
+        password="UpdatedPass123!",
+        requested_role="Оператор контроля",
+        requested_permissions=["camera:view"],
+    )
+    assert resubmitted["id"] == request["id"]
+    assert resubmitted["account_status"] == "pending"
+    assert resubmitted["role"] == ""
+    assert resubmitted["requested_role_label"] == "Оператор контроля"
+    assert resubmitted["requested_permissions"] == ["camera:view"]
+
+    approved = db.approve_user(request["id"], role="camera_viewer")
+    assert approved is not None
+    assert approved["account_status"] == "approved"
+    assert approved["role"] == "camera_viewer"
+    assert approved["permissions"] == ["camera:view", "profile:self"]
+
+
 def test_scrypt_password_hashing_and_verification() -> None:
     pw_hash = hash_password("SuperSecret123!")
     assert pw_hash.startswith("scrypt$")
