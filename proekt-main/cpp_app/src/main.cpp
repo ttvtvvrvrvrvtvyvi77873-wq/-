@@ -2364,10 +2364,10 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
                     const int fps = std::clamp(std::stoi(d.val2), 1, 15);
                     const std::string resolution = wide_to_utf8(d.val3);
                     st->bridge->send_command(
-                        "{\\"cmd\\":\\"update_camera_settings\\",\\"id\\":" + std::to_string(cam.id) +
-                        ",\\"threshold_pct\\":" + std::to_string(threshold) +
-                        ",\\"fps\\":" + std::to_string(fps) +
-                        ",\\"resolution\\":\\"" + json_escape(resolution) + "\\"}");
+                        "{\"cmd\":\"update_camera_settings\",\"id\":" + std::to_string(cam.id) +
+                        ",\"threshold_pct\":" + std::to_string(threshold) +
+                        ",\"fps\":" + std::to_string(fps) +
+                        ",\"resolution\":\"" + json_escape(resolution) + "\"}");
                 } catch (...) {
                     show_toast(st, "Некорректные настройки камеры", "error");
                 }
