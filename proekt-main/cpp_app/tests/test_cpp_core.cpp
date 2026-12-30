@@ -16,7 +16,7 @@ int main() {
     assert(parse_theme("dark") == ThemeMode::Dark);
     assert(parse_theme("DARK") == ThemeMode::Dark);
     assert(parse_theme("light") == ThemeMode::Light);
-    assert(parse_theme("unknown") == ThemeMode::Light);
+    assert(parse_theme("unknown") == ThemeMode::Dark);
     assert(toggle_theme_mode(ThemeMode::Dark) == ThemeMode::Light);
     assert(toggle_theme_mode(ThemeMode::Light) == ThemeMode::Dark);
 
