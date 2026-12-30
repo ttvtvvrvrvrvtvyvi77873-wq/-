@@ -705,8 +705,8 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     # Имитируем активный поток от Cerberus.exe в desktop_data/live_bridge
     bridge_dir = (Path(__file__).resolve().parent.parent / "desktop_data" / "live_bridge").resolve()
     bridge_dir.mkdir(parents=True, exist_ok=True)
-    frame_file = bridge_dir / "live_web.jpg"
-    meta_file = bridge_dir / "live_web_meta.json"
+    frame_file = bridge_dir / "live_web_1.jpg"
+    meta_file = bridge_dir / "live_web_meta_1.json"
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     try:
         frame_file.write_bytes(fake_jpg)
@@ -714,6 +714,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
             json.dumps(
                 {
                     "active": True,
+                    "camera_id": 1,
                     "source": "desktop_app",
                     "camera_index": 0,
                     "camera_label": "КПП Северный · Северная проходная",
@@ -782,8 +783,8 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     bridge_dir = desktop_dir / "live_bridge"
     bridge_dir.mkdir(parents=True, exist_ok=True)
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
-    (bridge_dir / "live_web.jpg").write_bytes(fake_jpg)
-    (bridge_dir / "live_web_meta.json").write_text(
+    (bridge_dir / "live_web_0.jpg").write_bytes(fake_jpg)
+    (bridge_dir / "live_web_meta_0.json").write_text(
         json.dumps(
             {
                 "active": True,
