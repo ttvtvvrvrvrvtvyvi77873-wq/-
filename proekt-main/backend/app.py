@@ -932,8 +932,11 @@ def create_app(
         requested = str(raw_id or "").strip()
         if not requested:
             return str(configured[0]["id"])
-        allowed = {str(cam["id"]) for cam in configured}
-        return requested if requested in allowed else None
+        for cam in configured:
+            camera_id = str(cam["id"])
+            if requested in {camera_id, str(cam.get("name", "")).strip(), f"cam-{camera_id}"}:
+                return camera_id
+        return None
 
     _web_snap_lock = threading.Lock()
     _web_snap_seq = 0
