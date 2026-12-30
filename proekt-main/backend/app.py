@@ -1311,7 +1311,10 @@ def create_app(
                         # Если админ запустил камеру в Cerberus.exe — уступаем устройство ему
                         if self.read_desktop_meta(requested_id) is not None:
                             break
-                        ok, frame = cap.read()
+                        with self._lock:
+                            if not self._running:
+                                break
+                            ok, frame = cap.read()
                         if not ok or frame is None:
                             time.sleep(0.03)
                             continue
@@ -1324,13 +1327,20 @@ def create_app(
                                 self._frame_height, self._frame_width = frame.shape[:2]
                         time.sleep(0.03)
                 finally:
-                    cap.release()
                     with self._lock:
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        if self._capture is cap:
+                            self._capture = None
                         self._running = False
 
             t = threading.Thread(target=_capture_loop, daemon=True)
             with self._lock:
+                self._capture = cap
                 self._thread = t
+                self._running = True
             t.start()
             return {
                 "ok": True,
@@ -1341,18 +1351,21 @@ def create_app(
             }
 
         def stop(self) -> None:
+            # The capture loop holds this lock only while calling cap.read().
+            # Waiting for it here prevents releasing a device concurrently with a read.
             with self._lock:
                 self._running = False
                 t = self._thread
                 self._thread = None
                 cap = self._capture
-            if cap is not None:
-                try:
-                    cap.release()
-                except Exception:
-                    pass
-            if t is not None and t.is_alive():
-                t.join(timeout=3.0)
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    self._capture = None
+            if t is not None and t.is_alive() and t is not threading.current_thread():
+                t.join(timeout=5.0)
 
     _camera_bridges: Dict[str, _ServerCameraBridge] = {}
     _camera_bridges_lock = threading.Lock()
