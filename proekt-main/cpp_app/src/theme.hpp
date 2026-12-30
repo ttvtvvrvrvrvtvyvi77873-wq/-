@@ -64,10 +64,10 @@ inline ThemeMode parse_theme(const std::string& raw) {
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
-    if (lower == "light" || lower == "0" || lower == "false") {
-        return ThemeMode::Light;
+    if (lower == "dark" || lower == "1" || lower == "true") {
+        return ThemeMode::Dark;
     }
-    return ThemeMode::Dark;
+    return ThemeMode::Light;
 }
 
 inline ThemeMode toggle_theme_mode(ThemeMode mode) {
