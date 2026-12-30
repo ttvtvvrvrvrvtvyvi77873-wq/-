@@ -249,7 +249,7 @@ class MLService:
         name: str,
         frame: np.ndarray,
         ttl_hours: float = 24.0,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
     ) -> Dict[str, Any]:
         """Регистрирует временного гостя с автоматическим истечением пропуска (TTL)."""
         ml_res = create_temp_guest(name, frame, self.faces_db, ttl_hours=ttl_hours, camera_id=camera_id)
