@@ -173,8 +173,7 @@ class MLService:
                     existing.threshold_pct = threshold_pct
                     existing.fps = fps
                     existing.resolution = resolution
-                    if not db_active:
-                        existing.is_active = False
+                    existing.is_active = db_active
                     self.registry.register_camera(existing)
                 else:
                     self.registry.register_camera(
