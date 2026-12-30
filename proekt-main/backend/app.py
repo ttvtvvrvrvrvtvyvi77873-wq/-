@@ -775,6 +775,14 @@ def create_app(
             database.record_login_failure(email, client_ip)
         else:
             database.clear_login_failures(email, client_ip)
+        # A local Control Plane account intentionally has no Data Plane role.
+        # It must never acquire a web session merely because its account is approved.
+        if user is not None and str(user.get("account_status", "")).lower() == "approved" and not str(user.get("role") or "").strip():
+            return jsonify({
+                "error": "Эта учётная запись предназначена только для локального Control Plane.",
+                "code": "control_plane_only",
+                "control_plane_only": True,
+            }), 403
         ok, err_msg, code = assert_account_can_login(user)
         if not ok or user is None:
             status_val = str(user.get("account_status", "")).strip().lower() if user else ""
