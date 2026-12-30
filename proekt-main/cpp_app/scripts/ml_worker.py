@@ -815,7 +815,7 @@ class CameraEngine:
                 label = "Спуфинг"
                 matched_action = "Спуфинг"
                 matched_name = "Спуфинг"
-                if force_log or self.presence.should_record("__spoof__", is_unknown=True, force=False):
+                if force_log or self.presence.should_record(f"__spoof__:{self.camera_id}", is_unknown=True, force=False):
                     lat = max(1, int((time.perf_counter() - t0) * 1000))
                     entry = self.store.add_journal_entry(
                         name="Спуфинг",
@@ -845,7 +845,7 @@ class CameraEngine:
                 action_to_show = str(person.get("last_action", ""))
                 is_now_inside = bool(person.get("is_inside", False))
 
-                if self.presence.should_record(matched_name, is_unknown=False, force=force_log):
+                if self.presence.should_record(f"person:{person['id']}", is_unknown=False, force=force_log):
                     lat = max(1, int((time.perf_counter() - t0) * 1000))
                     t_now = now_time()
                     action_status = self.store.record_person_pass(int(person["id"]), t_now)
@@ -887,7 +887,7 @@ class CameraEngine:
                 color = (68, 68, 239)
                 label = f"Неизвестный ({conf}%)" if conf > 0 else "Неизвестный"
                 matched_conf = max(matched_conf, conf)
-                if force_log or (len(faces) > 0 and self.presence.should_record("__unknown__", is_unknown=True, force=False)):
+                if force_log or (len(faces) > 0 and self.presence.should_record(f"__unknown__:{self.camera_id}", is_unknown=True, force=False)):
                     lat = max(1, int((time.perf_counter() - t0) * 1000))
                     entry = self.store.add_journal_entry(
                         name="Неизвестный посетитель",
