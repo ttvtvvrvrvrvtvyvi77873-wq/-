@@ -1341,9 +1341,11 @@ def create_app(
                             cap.release()
                         except Exception:
                             pass
+                        # An older capture session must never clear the state
+                        # of a newer session started after stop/restart.
                         if self._capture is cap:
                             self._capture = None
-                        self._running = False
+                            self._running = False
 
             t = threading.Thread(target=_capture_loop, daemon=True)
             with self._lock:
@@ -1362,7 +1364,16 @@ def create_app(
         def stop(self) -> None:
             # The capture loop holds this lock only while calling cap.read().
             # Waiting for it here prevents releasing a device concurrently with a read.
-            with self._lock:
+            acquired = self._lock.acquire(timeout=1.0)
+            if not acquired:
+                # cap.read() may be stuck in a camera backend. Do not wait
+                # forever and do not release the handle concurrently with read.
+                self._running = False
+                t = self._thread
+                if t is not None and t.is_alive() and t is not threading.current_thread():
+                    t.join(timeout=5.0)
+                return
+            try:
                 self._running = False
                 t = self._thread
                 self._thread = None
@@ -1373,6 +1384,8 @@ def create_app(
                     except Exception:
                         pass
                     self._capture = None
+            finally:
+                self._lock.release()
             if t is not None and t.is_alive() and t is not threading.current_thread():
                 t.join(timeout=5.0)
 
