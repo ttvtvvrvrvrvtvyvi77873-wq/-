@@ -737,6 +737,8 @@ class Database:
             "role_label": self.role_label(role) or role,
             "account_status": row["account_status"],
             "requested_role": row["requested_role"],
+            "requested_role_label": row["requested_role_label"] if "requested_role_label" in row.keys() else "",
+            "requested_permissions": json.loads(row["requested_permissions_json"] or "[]") if "requested_permissions_json" in row.keys() else [],
             "linked_person_name": linked,
             "allowed_pages": pages or ["profile"],
             "permissions": dynamic,
