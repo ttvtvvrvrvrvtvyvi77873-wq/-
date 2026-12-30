@@ -685,7 +685,8 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     client = app.test_client()
 
     # Добавляем камеру в общую БД (как делает Cerberus.exe через CameraRegistry)
-    db.add_camera("КПП Северный", zone="Северная проходная", source="0")
+    camera = db.add_camera("КПП Северный", zone="Северная проходная", source="0")
+    camera_id = str(camera["id"])
     db.record_attendance("Анна Смирнова", camera_id="КПП Северный", confidence=0.93, work_start_hour=8, work_start_minute=30)
 
     sec = db.create_user("Олег", "Охранник", "sec_cam@factory.ru", "GuardPass123!", role="security", account_status="approved")
@@ -705,8 +706,8 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     # Имитируем активный поток от Cerberus.exe в desktop_data/live_bridge
     bridge_dir = (Path(__file__).resolve().parent.parent / "desktop_data" / "live_bridge").resolve()
     bridge_dir.mkdir(parents=True, exist_ok=True)
-    frame_file = bridge_dir / "live_web_1.jpg"
-    meta_file = bridge_dir / "live_web_meta_1.json"
+    frame_file = bridge_dir / f"live_web_{camera_id}.jpg"
+    meta_file = bridge_dir / f"live_web_meta_{camera_id}.json"
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     try:
         frame_file.write_bytes(fake_jpg)
@@ -714,7 +715,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
             json.dumps(
                 {
                     "active": True,
-                    "camera_id": 1,
+                    "camera_id": int(camera_id),
                     "source": "desktop_app",
                     "camera_index": 0,
                     "camera_label": "КПП Северный · Северная проходная",
@@ -729,7 +730,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
             encoding="utf-8",
         )
 
-        st_res = client.get("/api/camera/live-state", headers=sec_h)
+        st_res = client.get(f"/api/camera/live-state?camera_id={camera_id}", headers=sec_h)
         assert st_res.status_code == 200
         st = st_res.get_json()
         assert st["active"] is True
@@ -738,13 +739,13 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
         assert any(c["name"] == "КПП Северный" for c in st["configured_cameras"])
 
         # Кадр отдаётся напрямую с заголовком Bearer без getUserMedia
-        fr_res = client.get("/api/camera/live-frame", headers=sec_h)
+        fr_res = client.get(f"/api/camera/live-frame?camera_id={camera_id}", headers=sec_h)
         assert fr_res.status_code == 200
         assert fr_res.mimetype == "image/jpeg"
         assert fr_res.data == fake_jpg
 
         # Нажатие «Запустить» на сайте при активной камере Cerberus.exe подключается к её потоку
-        start_res = client.post("/api/camera/server-start", json={"camera_id": "1"}, headers=sec_h)
+        start_res = client.post("/api/camera/server-start", json={"camera_id": camera_id}, headers=sec_h)
         assert start_res.status_code == 200
         assert start_res.get_json()["active"] is True
         assert start_res.get_json()["source"] == "desktop_app"
@@ -780,11 +781,12 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
     # 1. Имитируем HD-кадр от Cerberus.exe и проверяем ETag / 304 Not Modified (высокий FPS без лишнего трафика)
+    camera_id = str(db.list_cameras()[0]["id"])
     bridge_dir = desktop_dir / "live_bridge"
     bridge_dir.mkdir(parents=True, exist_ok=True)
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
-    (bridge_dir / "live_web_0.jpg").write_bytes(fake_jpg)
-    (bridge_dir / "live_web_meta_0.json").write_text(
+    (bridge_dir / f"live_web_{camera_id}.jpg").write_bytes(fake_jpg)
+    (bridge_dir / f"live_web_meta_{camera_id}.json").write_text(
         json.dumps(
             {
                 "active": True,
@@ -804,7 +806,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
         encoding="utf-8",
     )
 
-    r1 = client.get("/api/camera/live-frame", headers=sec_h)
+    r1 = client.get(f"/api/camera/live-frame?camera_id={camera_id}", headers=sec_h)
     assert r1.status_code == 200
     etag = r1.headers.get("ETag")
     assert etag
