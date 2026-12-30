@@ -605,6 +605,7 @@ class CameraEngine:
         self.recognition_semaphore = recognition_semaphore or threading.Semaphore(1)
         self.presence = presence_tracker or PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
         self.running = False
+        self.connected = False
         self.camera_index = 0
         self.camera_id = 0
         self.camera_source: Any = 0
@@ -726,6 +727,7 @@ class CameraEngine:
     def stop(self) -> None:
         had_thread = self.thread is not None
         self.running = False
+        self.connected = False
         # Serialize release with cap.read(): never release an OpenCV handle
         # while its owning worker is inside the backend read call.
         with self.capture_lock:
@@ -951,6 +953,7 @@ class CameraEngine:
                 cap.release()
                 return
             self.capture = cap
+            self.connected = True
         cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, self.target_resolution[0])
         cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, self.target_resolution[1])
         if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
@@ -984,6 +987,7 @@ class CameraEngine:
                             except Exception:
                                 pass
                             self.capture = None
+                            self.connected = False
                         time.sleep(0.5)
                         if not self.running:
                             break
@@ -1004,6 +1008,7 @@ class CameraEngine:
                                 cap.release()
                                 break
                             self.capture = cap
+                            self.connected = True
                         read_failures = 0
                         emit({"event": "camera_reconnected", "camera_id": self.camera_id, "camera_label": self.camera_label})
                     else:
@@ -1309,7 +1314,8 @@ def main() -> None:
         for row in cam_registry.list_cameras():
             item = dict(row)
             worker = camera_workers.get(int(item["id"]))
-            item["running"] = bool(worker and worker.running)
+            item["running"] = bool(worker and worker.running and worker.connected)
+            item["connecting"] = bool(worker and worker.running and not worker.connected)
             items.append(item)
         emit({"event": "cameras_list", "items": items})
 
