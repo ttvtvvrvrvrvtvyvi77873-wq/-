@@ -2155,6 +2155,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
     } else if (ev == "camera_reconnecting") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = false; cam.connecting = true; }
+        st->live_camera_frames.erase(camera_id);
         st->running_camera_ids.erase(camera_id);
         st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_reconnected") {
