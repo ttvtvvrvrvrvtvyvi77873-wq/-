@@ -1,12 +1,12 @@
 """
 Векторное описание и сравнение лиц (`modules/recognition/matcher.py`).
 
-v6.0 — ONNX ArcFace (insightface + onnxruntime):
+Актуальный движок — ONNX ArcFace (insightface + onnxruntime):
 - Если установлены `insightface` + `onnxruntime`, эмбеддинги строятся моделью
   ArcFace (512d, точность ~99%, RAM ~800 МБ вместо ~5 ГБ у DeepFace/TensorFlow).
-- DeepFace / TensorFlow больше НЕ используются: тяжёлый стек можно не ставить.
+- DeepFace / TensorFlow остаются в закреплённом runtime для совместимости и legacy-функций; основной путь эмбеддингов не зависит от них.
 - Fallback без ONNX: лёгкий 200-мерный дескриптор (CLAHE + HOG-lite + контраст + Lab),
-  чтобы система оставалась работоспособной на минимальной установке (только OpenCV).
+  чтобы система сохраняла совместимость при недоступности ONNX.
 
 DESCRIPTOR_VERSION автоматически зависит от активного движка:
   3 = ONNX ArcFace (512d), 2 = классический 200d. Старые эталоны пересчитываются при старте.
