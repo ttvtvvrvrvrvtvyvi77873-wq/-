@@ -1479,6 +1479,12 @@ def create_app(
     def api_cameras_grid():
         grid = ml_service.get_cameras_grid()
         configured = database.list_cameras()
+        allowed_ids = {str(cam["id"]) for cam in configured} if configured else {"0"}
+        with _camera_bridges_lock:
+            stale_ids = [key for key in _camera_bridges if key not in allowed_ids]
+            stale_bridges = [_camera_bridges.pop(key) for key in stale_ids]
+        for stale_bridge in stale_bridges:
+            stale_bridge.stop()
         live_streams = {
             str(cam["id"]): _camera_bridge_for(str(cam["id"])).get_state(str(cam["id"]))
             for cam in configured
