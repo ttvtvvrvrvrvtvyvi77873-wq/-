@@ -396,7 +396,8 @@ class DesktopStore:
         status: str,
         confidence_pct: int,
         latency_ms: int,
-        camera_id: str = "Главный вход",
+        camera_id: str = "0",
+        camera_label: str = "",
         photo_path: str = "",
         snapshot_bgr: Any = None,
         event_time: Optional[str] = None,
@@ -424,7 +425,8 @@ class DesktopStore:
                 "status": status,
                 "confidence_pct": int(confidence_pct),
                 "latency_ms": int(latency_ms),
-                "camera_id": camera_id,
+                "camera_id": str(camera_id),
+                "camera_label": str(camera_label or camera_id),
                 "photo_path": final_photo,
             }
             self.data["journal"].insert(0, entry)
@@ -816,7 +818,8 @@ class CameraEngine:
                         status="Спуфинг",
                         confidence_pct=0,
                         latency_ms=lat,
-                        camera_id=self.camera_label,
+                        camera_id=str(self.camera_id),
+                        camera_label=self.camera_label,
                         snapshot_bgr=portrait,
                     )
                     emit({"event": "journal_added", "entry": entry, "today_visits": self.store.today_visits_count(), "inside_count": self.store.inside_count()})
@@ -1220,7 +1223,8 @@ def ingest_web_inbox_once(
             status=str(raw.get("status") or "Снимок с сайта").strip()[:40],
             confidence_pct=max(0, min(100, int(raw.get("confidence_pct", 0) or 0))),
             latency_ms=max(0, int(raw.get("latency_ms", 0) or 0)),
-            camera_id=str(raw.get("camera_id") or "Веб-портал").strip()[:100],
+            camera_id=str(raw.get("camera_id") or "0").strip()[:100],
+            camera_label=str(raw.get("camera_label") or raw.get("camera_id") or "Веб-портал").strip()[:120],
             photo_path=safe_photo,
             event_time=str(raw.get("time") or "").strip() or None,
             event_date=str(raw.get("date") or "").strip() or None,
