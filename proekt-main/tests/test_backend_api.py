@@ -118,6 +118,22 @@ def test_presence_tracker_deduplicates_same_person_across_camera_workers() -> No
     assert tracker.should_record("person:42", now_ts=113.0) is True
 
 
+def test_unassigned_local_control_plane_account_cannot_login_to_data_plane(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    db.create_user(
+        "Local", "Administrator", "local-only@example.test", "LocalAdmin123!",
+        role="", account_status="approved",
+    )
+    response = app.test_client().post(
+        "/api/auth/login",
+        json={"email": "local-only@example.test", "password": "LocalAdmin123!"},
+    )
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "control_plane_only"
+    assert "Set-Cookie" not in response.headers
+
+
 def test_legacy_camera_schema_migrates_individual_settings_columns(tmp_path: Path) -> None:
     import sqlite3
 
