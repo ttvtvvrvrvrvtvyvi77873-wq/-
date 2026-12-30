@@ -2165,7 +2165,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "create_role") {
         FormDialogData d;
         d.title = L"Создать или изменить роль";
-        d.subtitle = L"Новый код создаёт роль, существующий код обновляет её. Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all, attendance:read_self, attendance:export, attendance:checkout, people:read, camera:view, camera:recognize, notifications:read, profile:self, roles:manage.";
+        d.subtitle = L"Новый код создаёт роль, существующий код обновляет её. Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all, attendance:read_self, attendance:export, attendance:checkout, people:read, camera:view, camera:recognize, notifications:read, profile:self .";
         d.label1 = L"Системный код роли:";
         d.label2 = L"Отображаемое название:";
         d.label3 = L"Права (через запятую):";
