@@ -597,6 +597,8 @@ class CameraEngine:
         self.presence = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
         self.running = False
         self.camera_index = 0
+        self.camera_id = 0
+        self.camera_source: Any = 0
         self.camera_label = "Камера #0 · Главный вход"
         self.threshold_pct = 68
         self.thread: Optional[threading.Thread] = None
@@ -677,16 +679,28 @@ class CameraEngine:
         except Exception:
             pass
 
-    def start(self, camera_index: int = 0, threshold_pct: int = 68, label: str = "") -> bool:
+    def start(
+        self,
+        camera_index: int = 0,
+        threshold_pct: int = 68,
+        label: str = "",
+        camera_id: int = 0,
+        source: Any = None,
+    ) -> bool:
         if not _rec_det.CV2_OK:
-            emit({"event": "camera_error", "message": "OpenCV (cv2) ещё не установлен. Откройте «Система и БД» -> Установить пакеты."})
+            emit({"event": "camera_error", "camera_id": int(camera_id), "message": "OpenCV (cv2) ещё не установлен. Откройте «Система и БД» -> Установить пакеты."})
             return False
         self.stop()
-        self.camera_index = int(camera_index)
+        self.camera_id = int(camera_id)
+        self.camera_source = camera_index if source is None else source
+        try:
+            self.camera_index = int(self.camera_source)
+        except (TypeError, ValueError):
+            self.camera_index = -1
         self.threshold_pct = int(threshold_pct)
-        self.camera_label = label.strip() or f"Камера #{self.camera_index}"
+        self.camera_label = label.strip() or f"Камера #{self.camera_index if self.camera_index >= 0 else self.camera_id}"
         self.running = True
-        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread = threading.Thread(target=self._loop, name=f"camera-{self.camera_id}", daemon=True)
         self.thread.start()
         return True
 
@@ -695,8 +709,10 @@ class CameraEngine:
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=2.0)
         self.thread = None
-        self._clear_web_state()
-        emit({"event": "camera_stopped"})
+        if self.publish_desktop_frames:
+            self._clear_web_state()
+        if self.thread is not None:
+            emit({"event": "camera_worker_stopped", "camera_id": self.camera_id})
 
     def _draw_label(self, img: Any, text: str, x: int, y: int, color_bgr: Tuple[int, int, int]) -> Any:
         cv2_mod = _rec_det.cv2
@@ -865,20 +881,22 @@ class CameraEngine:
 
     def _loop(self) -> None:
         cv2_mod = _rec_det.cv2
-        backend = cv2_mod.CAP_DSHOW if os.name == "nt" else cv2_mod.CAP_ANY
-        cap = cv2_mod.VideoCapture(self.camera_index, backend)
+        is_local_index = isinstance(self.camera_source, int) or str(self.camera_source).strip().isdigit()
+        backend = cv2_mod.CAP_DSHOW if os.name == "nt" and is_local_index else cv2_mod.CAP_ANY
+        cap = cv2_mod.VideoCapture(self.camera_source, backend)
         if not cap.isOpened():
-            cap = cv2_mod.VideoCapture(self.camera_index)
+            cap.release()
+            cap = cv2_mod.VideoCapture(self.camera_source)
         if not cap.isOpened():
             self.running = False
-            emit({"event": "camera_error", "message": f"Не удалось открыть камеру #{self.camera_index}. Проверьте подключение."})
+            emit({"event": "camera_error", "camera_id": self.camera_id, "message": f"Не удалось открыть источник камеры {self.camera_source!s}. Проверьте подключение."})
             return
 
         cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
         cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
         actual_w = int(cap.get(cv2_mod.CAP_PROP_FRAME_WIDTH) or 640)
         actual_h = int(cap.get(cv2_mod.CAP_PROP_FRAME_HEIGHT) or 480)
-        emit({"event": "camera_started", "camera_index": self.camera_index})
+        emit({"event": "camera_started", "camera_id": self.camera_id, "camera_index": self.camera_index, "camera_label": self.camera_label})
         emit_log(f"[Камера] {self.camera_label} запущена ({actual_w}x{actual_h}, порог {self.threshold_pct}%).")
 
         last_emit = 0.0
@@ -899,25 +917,14 @@ class CameraEngine:
                 drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
                 if self.publish_desktop_frames:
                     self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
-                    self.ping_pong ^= 1
-                    bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
-                    if write_bgr_to_bmp(drawn, bmp_path):
-                        emit(
-                            {
-                                "event": "frame",
-                                "path": str(bmp_path),
-                                "faces": faces_n,
-                                "matched_name": matched_name,
-                                "matched_action": matched_action,
-                                "confidence_pct": conf,
-                                "latency_ms": latency_ms,
-                                "camera_index": self.camera_index,
-                            }
-                        )
-                else:
+                self.ping_pong ^= 1
+                bmp_path = FRAME_DIR / f"frame_cam_{self.camera_id}_{self.ping_pong}.bmp"
+                if write_bgr_to_bmp(drawn, bmp_path):
                     emit(
                         {
                             "event": "frame",
+                            "path": str(bmp_path),
+                            "camera_id": self.camera_id,
                             "faces": faces_n,
                             "matched_name": matched_name,
                             "matched_action": matched_action,
@@ -935,8 +942,9 @@ class CameraEngine:
                 time.sleep(leftover)
 
         cap.release()
-        self._clear_web_state()
-        emit_log("[Камера] Поток веб-камеры остановлен.")
+        if self.publish_desktop_frames:
+            self._clear_web_state()
+        emit_log(f"[Камера] Поток {self.camera_label} остановлен.")
 
     def snap_recognize(self) -> Dict[str, Any]:
         with self.frame_lock:
