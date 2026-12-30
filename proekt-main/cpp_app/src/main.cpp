@@ -1527,7 +1527,8 @@ void render_page_journal(Gdiplus::Graphics& g, AppState* st, float x, float y, f
                                                       ? (L"УШЁЛ в " + utf8_to_wide(item->time))
                                                       : (L"ЗАШЁЛ в " + utf8_to_wide(item->time)));
             const RgbColor entry_col = is_unknown ? st->pal.danger : (is_exit ? st->pal.tag_amber : st->pal.tag_green);
-            const std::wstring where_tag = L"·  " + utf8_to_wide(item->group + " (" + item->camera_id + ")");
+            const std::string camera_label = item->camera_label.empty() ? item->camera_id : item->camera_label;
+            const std::wstring where_tag = L"·  " + utf8_to_wide(item->group + " (" + camera_label + ")");
             const std::wstring date_tag = L"·  " + utf8_to_wide(format_ru_date(item->date));
 
             draw_text(g, entry_tag, {row.X + 76, row.Y + 41, 160, 18}, 11.5f, gp_color(entry_col), true);
