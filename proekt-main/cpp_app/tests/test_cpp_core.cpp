@@ -87,7 +87,7 @@ int main() {
     assert(json_get_int(status_json, "missing_key", -7) == -7);
 
     const std::string access_request_json =
-        "{\\"requested_permissions\\":[\\"camera:view\\",\\"attendance:read_self\\"]}";
+        "{\"requested_permissions\":[\"camera:view\",\"attendance:read_self\"]}";
     const auto requested_permissions = json_get_string_array(access_request_json, "requested_permissions");
     assert(requested_permissions.size() == 2);
     assert(requested_permissions[0] == "camera:view");
