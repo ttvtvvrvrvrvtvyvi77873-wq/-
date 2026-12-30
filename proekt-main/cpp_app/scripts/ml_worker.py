@@ -605,6 +605,8 @@ class CameraEngine:
         self.last_raw_frame: Any = None
         self.last_face_box: Optional[Tuple[int, int, int, int]] = None
         self.frame_lock = threading.Lock()
+        self.capture_lock = threading.Lock()
+        self.capture: Any = None
         self.ping_pong = 0
         self.publish_desktop_frames = True
         self._last_web_pub = 0.0
@@ -711,6 +713,13 @@ class CameraEngine:
     def stop(self) -> None:
         had_thread = self.thread is not None
         self.running = False
+        with self.capture_lock:
+            cap = self.capture
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=3.0)
         self.thread = None
@@ -893,26 +902,60 @@ class CameraEngine:
             cap.release()
             cap = cv2_mod.VideoCapture(self.camera_source)
         if not cap.isOpened():
+            cap.release()
             self.running = False
             emit({"event": "camera_error", "camera_id": self.camera_id, "message": f"Не удалось открыть источник камеры {self.camera_source!s}. Проверьте подключение."})
             return
 
+        with self.capture_lock:
+            self.capture = cap
         cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
         cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
+        if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
+            try:
+                cap.set(cv2_mod.CAP_PROP_BUFFERSIZE, 1)
+            except Exception:
+                pass
         actual_w = int(cap.get(cv2_mod.CAP_PROP_FRAME_WIDTH) or 640)
         actual_h = int(cap.get(cv2_mod.CAP_PROP_FRAME_HEIGHT) or 480)
         emit({"event": "camera_started", "camera_id": self.camera_id, "camera_index": self.camera_index, "camera_label": self.camera_label})
         emit_log(f"[Камера] {self.camera_label} запущена ({actual_w}x{actual_h}, порог {self.threshold_pct}%).")
 
         last_emit = 0.0
-        frame_interval = 0.1  # 10 FPS
+        read_failures = 0
+        frame_interval = 0.1  # 10 FPS; capture and inference stay bounded to the newest frame.
         while self.running:
             loop_started = time.perf_counter()
             try:
                 ok, frame = cap.read()
                 if not ok or frame is None:
-                    time.sleep(0.05)
+                    read_failures += 1
+                    if read_failures >= 10 and self.running:
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        time.sleep(0.5)
+                        cap = cv2_mod.VideoCapture(self.camera_source, backend)
+                        if not cap.isOpened():
+                            cap.release()
+                            time.sleep(1.0)
+                            continue
+                        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
+                        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
+                        if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
+                            try:
+                                cap.set(cv2_mod.CAP_PROP_BUFFERSIZE, 1)
+                            except Exception:
+                                pass
+                        with self.capture_lock:
+                            self.capture = cap
+                        read_failures = 0
+                        emit({"event": "camera_reconnected", "camera_id": self.camera_id, "camera_label": self.camera_label})
+                    else:
+                        time.sleep(0.05)
                     continue
+                read_failures = 0
                 now_ts = time.time()
                 if now_ts - last_emit < frame_interval:
                     time.sleep(max(0.0, frame_interval - (now_ts - last_emit)))
@@ -946,7 +989,13 @@ class CameraEngine:
             if leftover > 0:
                 time.sleep(leftover)
 
-        cap.release()
+        try:
+            cap.release()
+        except Exception:
+            pass
+        with self.capture_lock:
+            if self.capture is cap:
+                self.capture = None
         if self.publish_desktop_frames:
             self._clear_web_state()
         emit_log(f"[Камера] Поток {self.camera_label} остановлен.")
