@@ -941,6 +941,9 @@ class CameraEngine:
             return
 
         with self.capture_lock:
+            if not self.running:
+                cap.release()
+                return
             self.capture = cap
         cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, self.target_resolution[0])
         cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, self.target_resolution[1])
@@ -985,6 +988,9 @@ class CameraEngine:
                             except Exception:
                                 pass
                         with self.capture_lock:
+                            if not self.running:
+                                cap.release()
+                                break
                             self.capture = cap
                         read_failures = 0
                         emit({"event": "camera_reconnected", "camera_id": self.camera_id, "camera_label": self.camera_label})
