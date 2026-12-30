@@ -115,6 +115,7 @@ class MLService:
 
         # 2. Реестр камер синхронизируется с Control Plane; фиктивных камер нет.
         self.registry = CameraRegistry()
+        self._camera_sync_lock = threading.Lock()
         self._sync_camera_registry()
 
         # 3. Топология не содержит зашитых маршрутов: её можно расширять отдельно
@@ -146,45 +147,51 @@ class MLService:
         self.recent_camera_events: List[Dict[str, Any]] = []
 
     def _sync_camera_registry(self) -> None:
-        configured = self.db.list_cameras()
-        desired: set[str] = set()
-        for row in configured:
-            camera_id = str(row.get("id", "")).strip()
-            if not camera_id:
-                continue
-            desired.add(camera_id)
-            existing = self.registry.get_camera(camera_id)
-            db_active = bool(row.get("active", True))
-            if existing is not None:
-                existing.location = str(row.get("name") or f"Камера {camera_id}")
-                existing.zone = str(row.get("zone") or "default")
-                existing.stream_url = str(row.get("source") or "")
-                existing.threshold_pct = max(45, min(96, int(row.get("threshold_pct", 68) or 68)))
-                existing.fps = max(1, min(15, int(row.get("fps", 10) or 10)))
+        with self._camera_sync_lock:
+            configured = self.db.list_cameras()
+            desired: set[str] = set()
+            for row in configured:
+                camera_id = str(row.get("id", "")).strip()
+                if not camera_id:
+                    continue
+                desired.add(camera_id)
+                existing = self.registry.get_camera(camera_id)
+                db_active = bool(row.get("active", True))
+                threshold_pct = max(45, min(96, int(row.get("threshold_pct", 68) or 68)))
+                fps = max(1, min(15, int(row.get("fps", 10) or 10)))
                 resolution_text = str(row.get("resolution") or "1280x720")
                 try:
-                    existing.resolution = tuple(int(part) for part in resolution_text.split("x", 1))
+                    resolution = tuple(int(part) for part in resolution_text.split("x", 1))
+                    if len(resolution) != 2:
+                        raise ValueError("invalid resolution")
                 except (TypeError, ValueError):
-                    existing.resolution = (1280, 720)
-                if not db_active:
-                    existing.is_active = False
-                self.registry.register_camera(existing)
-            else:
-                self.registry.register_camera(
-                    CameraConfig(
-                        camera_id=camera_id,
-                        location=str(row.get("name") or f"Камера {camera_id}"),
-                        zone=str(row.get("zone") or "default"),
-                        is_active=db_active,
-                        stream_url=str(row.get("source") or ""),
-                        threshold_pct=max(45, min(96, int(row.get("threshold_pct", 68) or 68))),
-                        fps=max(1, min(15, int(row.get("fps", 10) or 10))),
-                        resolution=tuple(int(part) for part in str(row.get("resolution") or "1280x720").split("x", 1)),
+                    resolution = (1280, 720)
+                if existing is not None:
+                    existing.location = str(row.get("name") or f"Камера {camera_id}")
+                    existing.zone = str(row.get("zone") or "default")
+                    existing.stream_url = str(row.get("source") or "")
+                    existing.threshold_pct = threshold_pct
+                    existing.fps = fps
+                    existing.resolution = resolution
+                    if not db_active:
+                        existing.is_active = False
+                    self.registry.register_camera(existing)
+                else:
+                    self.registry.register_camera(
+                        CameraConfig(
+                            camera_id=camera_id,
+                            location=str(row.get("name") or f"Камера {camera_id}"),
+                            zone=str(row.get("zone") or "default"),
+                            is_active=db_active,
+                            stream_url=str(row.get("source") or ""),
+                            threshold_pct=threshold_pct,
+                            fps=fps,
+                            resolution=resolution,
+                        )
                     )
-                )
-        for existing in self.registry.list_cameras():
-            if existing.camera_id not in desired:
-                self.registry.unregister_camera(existing.camera_id)
+            for existing in self.registry.list_cameras():
+                if existing.camera_id not in desired:
+                    self.registry.unregister_camera(existing.camera_id)
 
     def _load_faces_db(self) -> Dict[str, Any]:
         path = self.config.faces_db_path
