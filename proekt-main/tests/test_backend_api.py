@@ -1162,6 +1162,37 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
     assert pwa.get_json()["control_plane_only"] is True
 
 
+
+def test_data_plane_accepts_freeform_access_request_but_blocks_role_administration(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    response = client.post(
+        "/api/auth/request-access",
+        json={
+            "first_name": "Новая",
+            "last_name": "Пользователь",
+            "email": "new-access@example.test",
+            "password": "NewAccess123!",
+            "requested_role": "Оператор проходной",
+            "requested_permissions": ["camera:view", "attendance:read_self"],
+        },
+    )
+    assert response.status_code == 201
+    request_data = response.get_json()["request"]
+    assert request_data["account_status"] == "pending"
+    assert request_data["role"] == ""
+    assert request_data["permissions"] == []
+    assert request_data["requested_role_label"] == "Оператор проходной"
+    assert set(request_data["requested_permissions"]) == {"camera:view", "attendance:read_self"}
+
+    assert client.get("/api/roles").status_code == 403
+    assert client.post("/api/roles", json={"name": "not_allowed", "label": "Not allowed"}).status_code == 403
+    assert client.get("/api/permissions").status_code == 403
+    assert client.get("/api/permissions/public").status_code == 200
+
+
 def test_public_access_request_cannot_choose_another_person_attendance_identity(tmp_path: Path) -> None:
     pytest.importorskip("flask")
     app, db = _make_test_app(tmp_path)
