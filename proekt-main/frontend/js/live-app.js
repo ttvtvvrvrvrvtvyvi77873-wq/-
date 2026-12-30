@@ -999,7 +999,8 @@
 
     async function syncLiveBridgeState() {
       try {
-        const st = await API.getCameraLiveState(camIdSelect ? camIdSelect.value : "0");
+        currentCameraId = camIdSelect ? camIdSelect.value : "0";
+        const st = await API.getCameraLiveState(currentCameraId);
         if (!st) return;
         applyLiveStateMetrics(st);
         if (st.active && streamMode === "idle" && !userStoppedManually) {
