@@ -970,11 +970,17 @@ class CameraEngine:
                 if not ok or frame is None:
                     read_failures += 1
                     if read_failures >= 10 and self.running:
-                        try:
-                            cap.release()
-                        except Exception:
-                            pass
+                        with self.capture_lock:
+                            if not self.running:
+                                break
+                            try:
+                                cap.release()
+                            except Exception:
+                                pass
+                            self.capture = None
                         time.sleep(0.5)
+                        if not self.running:
+                            break
                         cap = cv2_mod.VideoCapture(self.camera_source, backend)
                         if not cap.isOpened():
                             cap.release()
