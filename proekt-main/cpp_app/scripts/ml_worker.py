@@ -1345,18 +1345,29 @@ def main() -> None:
             existing.stop()
         source = _camera_source(row.get("source", "0"))
         source_index = source if isinstance(source, int) else -1
+        profile_resolution, profile_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
+        profile_resolution = resolution or profile_resolution
+        profile_fps = target_fps or profile_fps
+        requested_resolution = str(row.get("resolution") or "1280x720").lower()
+        resolution_rank = {"640x360": 0, "960x540": 1, "1280x720": 2}
+        if requested_resolution not in resolution_rank:
+            requested_resolution = "1280x720"
+        profile_name = next((name for name in resolution_rank if resolution_rank[name] == min(resolution_rank[requested_resolution], resolution_rank.get(f"{profile_resolution[0]}x{profile_resolution[1]}", 0))), "640x360")
+        selected_resolution = tuple(int(part) for part in profile_name.split("x"))
+        selected_fps = min(max(1, int(row.get("fps", profile_fps) or profile_fps)), profile_fps)
+        selected_threshold = max(45, min(96, int(row.get("threshold_pct", threshold) or threshold)))
         engine = CameraEngine(store, FaceDetectorHelper(), recognition_semaphore)
         # Каждый поток публикует отдельный web bridge файл по своему camera_id.
         engine.publish_desktop_frames = True
         label = f"{row.get('name', f'Камера #{camera_id}')} · {row.get('zone', '')}".strip(" ·")
         if not engine.start(
             camera_index=source_index,
-            threshold_pct=threshold,
+            threshold_pct=selected_threshold,
             label=label,
             camera_id=camera_id,
             source=source,
-            resolution=resolution or _camera_runtime_profile(max(1, len(camera_workers) + 1))[0],
-            target_fps=target_fps or _camera_runtime_profile(max(1, len(camera_workers) + 1))[1],
+            resolution=selected_resolution,
+            target_fps=selected_fps,
         ):
             return False
         camera_workers[camera_id] = engine
@@ -1552,10 +1563,14 @@ def main() -> None:
 
         elif cmd == "set_threshold":
             threshold = max(45, min(96, int(req.get("threshold_pct", 68))))
-            for worker in camera_workers.values():
-                worker.threshold_pct = threshold
+            for row in cam_registry.list_cameras():
+                shared_db.update_camera_settings(int(row["id"]), threshold_pct=threshold)
+                worker = camera_workers.get(int(row["id"]))
+                if worker:
+                    worker.threshold_pct = threshold
             camera.threshold_pct = threshold
-            emit_log(f"[ML] Порог совпадения изменён на {threshold}%.")
+            _emit_camera_list()
+            emit_log(f"[ML] Общий порог совпадения изменён на {threshold}%.")
 
         # --- 1. Веб-сервер Data Plane (вкл/выкл 1 кнопкой) ---
         elif cmd == "web_toggle":
@@ -1959,6 +1974,27 @@ def main() -> None:
             camera_id = int(req.get("id", 0))
             _stop_camera_row(camera_id)
             _emit_camera_list()
+            send_status()
+
+        elif cmd == "update_camera_settings":
+            camera_id = int(req.get("id", 0))
+            try:
+                updated = shared_db.update_camera_settings(
+                    camera_id,
+                    threshold_pct=int(req.get("threshold_pct", 68)),
+                    fps=int(req.get("fps", 10)),
+                    resolution=str(req.get("resolution", "1280x720")),
+                )
+                if updated is None:
+                    raise ValueError("Камера не найдена.")
+                if camera_id in camera_workers:
+                    _stop_camera_row(camera_id)
+                    resolution, target_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
+                    _start_camera_row(updated, updated["threshold_pct"], resolution, target_fps)
+                _emit_camera_list()
+                emit({"event": "toast", "kind": "success", "message": f"Настройки камеры «{updated['name']}» сохранены."})
+            except (ValueError, TypeError) as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
             send_status()
 
         elif cmd == "scan_cameras":
