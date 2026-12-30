@@ -925,6 +925,16 @@ def create_app(
         )
     journal_photos_dir = (desktop_data_dir / "journal_photos").resolve()
     web_inbox_dir = (desktop_data_dir / "web_inbox").resolve()
+    def _resolve_requested_camera_id(raw_id: Any) -> Optional[str]:
+        configured = database.list_cameras()
+        if not configured:
+            return "0"
+        requested = str(raw_id or "").strip()
+        if not requested:
+            return str(configured[0]["id"])
+        allowed = {str(cam["id"]) for cam in configured}
+        return requested if requested in allowed else None
+
     _web_snap_lock = threading.Lock()
     _web_snap_seq = 0
     _web_snap_last_by_key: Dict[str, float] = {}
@@ -1071,7 +1081,9 @@ def create_app(
         if frame is None:
             return jsonify({"error": "Не передано изображение (`image` или `image_base64`)"}), 400
         payload = request.get_json(silent=True) or {}
-        camera_id = str(request.form.get("camera_id") or payload.get("camera_id") or "0").strip()
+        camera_id = _resolve_requested_camera_id(request.form.get("camera_id") or payload.get("camera_id"))
+        if camera_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         with_extras = str(request.form.get("with_extras") or payload.get("with_extras") or "false").lower() in {
             "1",
             "true",
@@ -1219,11 +1231,8 @@ def create_app(
                     lbl = f"{cam.get('name', 'Камера')} ({cam.get('zone', 'Проходная')})"
                     return src, lbl
             if configured:
-                first = configured[0]
-                src = str(first.get("source", "0")).strip() or "0"
-                lbl = f"{first.get('name', 'Камера')} ({first.get('zone', 'Проходная')})"
-                return src, lbl
-            return "0", "Камера #0 (Главный вход)"
+                return "", ""
+            return "0", "Камера #0"
 
         def start(self, requested_id: str = "") -> Dict[str, Any]:
             # Если Cerberus.exe уже транслирует камеру — подключаемся к его потоку, не ломая DirectShow!
@@ -1238,6 +1247,8 @@ def create_app(
                 }
 
             src, lbl = self._resolve_allowed_camera(requested_id)
+            if not src:
+                return {"ok": False, "active": False, "source": "unavailable", "message": "Камера не найдена в Control Plane."}
             self.stop()
 
             try:
@@ -1340,13 +1351,17 @@ def create_app(
     @app.get("/api/camera/live-state")
     @require_auth(permission="camera:view")
     def api_camera_live_state():
-        camera_id = str(request.args.get("camera_id") or "0").strip()
+        camera_id = _resolve_requested_camera_id(request.args.get("camera_id"))
+        if camera_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         return jsonify(_camera_bridge_for(camera_id).get_state(camera_id))
 
     @app.get("/api/camera/live-frame")
     @require_auth(permission="camera:view")
     def api_camera_live_frame():
-        camera_id = str(request.args.get("camera_id") or "0").strip()
+        camera_id = _resolve_requested_camera_id(request.args.get("camera_id"))
+        if camera_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         client_etag = request.headers.get("If-None-Match", "")
         jpeg_bytes, etag, not_modified = _camera_bridge_for(camera_id).get_latest_jpeg_with_etag(client_etag, camera_id)
         if not_modified:
@@ -1391,14 +1406,18 @@ def create_app(
     @require_auth(permission="camera:recognize")
     def api_camera_server_start():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "0")).strip() or "0"
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"ok": False, "active": False, "message": "Камера не найдена."}), 404
         return jsonify(_camera_bridge_for(cam_id).start(cam_id))
 
     @app.post("/api/camera/server-stop")
     @require_auth(permission="camera:recognize")
     def api_camera_server_stop():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "0")).strip() or "0"
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         bridge = _camera_bridge_for(cam_id)
         bridge.stop()
         return jsonify({"ok": True, "state": bridge.get_state(cam_id)})
@@ -1407,7 +1426,9 @@ def create_app(
     @require_auth(permission="camera:recognize")
     def api_camera_server_snap():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id") or "0").strip() or "0"
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         bridge = _camera_bridge_for(cam_id)
         jpeg_bytes = bridge.get_latest_jpeg(cam_id)
         if not jpeg_bytes:
@@ -1476,7 +1497,9 @@ def create_app(
     @require_auth(permission="camera:view")
     def api_camera_heartbeat():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "0"))
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         ml_service.health.heartbeat(cam_id)
         return jsonify({"ok": True, "camera_id": cam_id})
 
