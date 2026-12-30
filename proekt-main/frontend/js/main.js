@@ -52,8 +52,7 @@
     const backdrop = document.getElementById("sidebarBackdrop");
     const currentPage = document.body.dataset.page || "dashboard";
 
-    const role = (user && user.role) || "employee";
-    const roleLabel = (user && user.role_label) || "Сотрудник";
+    const roleLabel = (user && user.role_label) || "Пользователь";
     const fullName = (user && (user.full_name || user.email)) || global.localStorage.getItem("fa-user") || "Гость";
     const allowedPages = Array.isArray(user && user.allowed_pages) && user.allowed_pages.length
       ? user.allowed_pages
