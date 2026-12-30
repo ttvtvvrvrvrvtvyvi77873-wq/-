@@ -26,7 +26,7 @@ int main() {
     assert(light_p.use_dark_titlebar == false);
     assert(dark_p.window_bg.r != light_p.window_bg.r);
     assert(dark_p.sidebar_bg.r != light_p.sidebar_bg.r);
-    assert(dark_p.border_active.b > 200);
+    assert(dark_p.border_active.g > 200);
 
     assert(build_app_url(5000, "/camera.html", ThemeMode::Dark) ==
            "http://127.0.0.1:5000/camera.html?theme=dark");
