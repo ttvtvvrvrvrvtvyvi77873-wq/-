@@ -219,7 +219,7 @@ class Database:
                     check_in TEXT NOT NULL,
                     check_out TEXT,
                     status TEXT NOT NULL,
-                    camera_id TEXT DEFAULT 'cam-1',
+                    camera_id TEXT DEFAULT '0',
                     confidence REAL DEFAULT 0.0,
                     emotion TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
@@ -1261,7 +1261,7 @@ class Database:
     def record_attendance(
         self,
         person_name: str,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
         confidence: float = 0.0,
         emotion: str = "",
         work_start_hour: int = 8,
