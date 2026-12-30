@@ -70,25 +70,20 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+    _grant(db, "analytics_operator", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "control_plane_roles"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
-def test_fresh_database_seeds_editable_starter_roles_once(tmp_path: Path) -> None:
+def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) -> None:
     db_path = tmp_path / "fresh.db"
     db = Database(db_path)
-    roles = {role["name"]: role for role in db.list_roles()}
 
-    assert {"manager", "security", "employee", "staff"} <= set(roles)
-    assert "roles:manage" in roles["manager"]["permissions"]
-    assert "camera:view" in roles["security"]["permissions"]
-    assert "attendance:read_all" in roles["security"]["permissions"]
-    assert "attendance:read_self" in roles["employee"]["permissions"]
-    assert "attendance:read_self" in roles["staff"]["permissions"]
+    assert db.list_roles() == []
+    assert db.has_any_user() is False
+    assert "control_plane_roles" not in {item["code"] for item in db.list_permissions()}
 
-    # Starter roles are ordinary DB records: deleting one is respected after restart.
-    assert db.delete_role("staff") is True
     reopened = Database(db_path)
-    assert "staff" not in {role["name"] for role in reopened.list_roles()}
+    assert reopened.list_roles() == []
+    assert reopened.has_any_user() is False
 
 
 def test_scrypt_password_hashing_and_verification() -> None:
@@ -189,8 +184,8 @@ def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
     db = Database(tmp_path / "rbac.db")
     _demo_roles(db)
     by_name = {r["name"]: r for r in db.list_roles()}
-    assert "analytics:read" in by_name["manager"]["permissions"]
-    assert "camera:view" not in by_name["manager"]["permissions"]
+    assert "analytics:read" in by_name["analytics_operator"]["permissions"]
+    assert "camera:view" not in by_name["analytics_operator"]["permissions"]
     assert "camera:view" in by_name["security"]["permissions"]
     assert "reports:generate" not in by_name["security"]["permissions"]
     assert by_name["employee"]["self_scoped"] is True
@@ -407,7 +402,7 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
 
     # 4. Одобряем 3 роли через Control Plane (db.approve_user)
     db.approve_user(pending_uid, "staff")
-    mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="manager", account_status="approved")
+    mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="analytics_operator", account_status="approved")
     sec = db.create_user("Сергей", "Охранник", "guard@factory.ru", "GuardPass123!", role="security", account_status="approved")
 
     # Для проверки нескольких RBAC-ролей используем отдельные Bearer-сессии.
@@ -857,7 +852,7 @@ def test_session_tokens_are_hashed_at_rest_and_password_change_revokes_other_ses
     db = Database(tmp_path / "session-security.db")
     user = db.create_user(
         "Мария", "Соколова", "session-security@example.test",
-        "InitialPass123!", role="manager", account_status="approved",
+        "InitialPass123!", role="analytics_operator", account_status="approved",
     )
     current_token = db.create_session(user["id"])
     other_token = db.create_session(user["id"])
@@ -936,7 +931,7 @@ def test_browser_login_uses_httponly_cookie_csrf_guard_and_logout(tmp_path: Path
     app, db = _make_test_app(tmp_path)
     user = db.create_user(
         "Анна", "Тестова", "cookie@example.test",
-        "CookiePass123!", role="manager", account_status="approved",
+        "CookiePass123!", role="analytics_operator", account_status="approved",
     )
     other_token = db.create_session(user["id"])
     client = app.test_client()
@@ -1014,7 +1009,7 @@ def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
     app, db = _make_test_app(tmp_path)
     user = db.create_user(
         "Дмитрий", "Проверка", "ratelimit@example.test",
-        "CorrectPass123!", role="manager", account_status="approved",
+        "CorrectPass123!", role="analytics_operator", account_status="approved",
     )
     client = app.test_client()
     for _ in range(8):
