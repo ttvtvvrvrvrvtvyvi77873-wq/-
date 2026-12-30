@@ -154,7 +154,8 @@
                     (groups[group] ||= []).push(item);
                 });
                 host.innerHTML = Object.entries(groups).map(function (entry) {
-                    return '<div class="mb-2"><div class="fw-semibold text-capitalize">' + entry[0] +
+                    const safeGroup = String(entry[0]).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+                    return '<div class="mb-2"><div class="fw-semibold text-capitalize">' + safeGroup +
                         '</div>' + entry[1].map(function (item) {
                             const safeCode = String(item.code).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
                             const safeLabel = String(item.label || item.code).replace(/&/g, "&amp;").replace(/</g, "&lt;");
