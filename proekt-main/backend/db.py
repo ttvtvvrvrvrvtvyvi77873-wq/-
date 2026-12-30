@@ -421,25 +421,34 @@ class Database:
         # Роли намеренно не создаются автоматически. Их создаёт администратор
         # исключительно в Control Plane; Data Plane не получает bootstrap-роль.
 
-        # Удаляем прежние системные роли и административное RBAC-разрешение.
-        # Пользователи, назначенные на legacy-роли, переводятся в blocked и
-        # требуют повторного решения администратора в Control Plane.
-        legacy_roles = ("manager", "security", "employee", "staff")
-        placeholders = ",".join("?" for _ in legacy_roles)
-        conn.execute(
-            f"UPDATE users SET role='', account_status='blocked' WHERE role IN ({placeholders})",
-            legacy_roles,
-        )
-        conn.execute(
-            f"DELETE FROM role_permissions WHERE role_name IN ({placeholders})",
-            legacy_roles,
-        )
-        conn.execute(
-            f"DELETE FROM roles WHERE name IN ({placeholders})",
-            legacy_roles,
-        )
-        conn.execute("DELETE FROM role_permissions WHERE permission_code = 'roles:manage'")
-        conn.execute("DELETE FROM permissions WHERE code = 'roles:manage'")
+        migration = "legacy_fixed_roles_removed_v1"
+        already_migrated = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?", (migration,)
+        ).fetchone()
+        if already_migrated is None:
+            # Однократно очищаем роли, которые поставлялись как системные шаблоны
+            # предыдущих версий. После миграции те же имена могут быть выбраны
+            # администратором как обычные пользовательские коды ролей.
+            legacy_roles = ("manager", "security", "employee", "staff")
+            placeholders = ",".join("?" for _ in legacy_roles)
+            conn.execute(
+                f"UPDATE users SET role='', account_status='blocked' WHERE role IN ({placeholders})",
+                legacy_roles,
+            )
+            conn.execute(
+                f"DELETE FROM role_permissions WHERE role_name IN ({placeholders})",
+                legacy_roles,
+            )
+            conn.execute(
+                f"DELETE FROM roles WHERE name IN ({placeholders})",
+                legacy_roles,
+            )
+            conn.execute("DELETE FROM role_permissions WHERE permission_code = 'roles:manage'")
+            conn.execute("DELETE FROM permissions WHERE code = 'roles:manage'")
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (migration, _utc_iso()),
+            )
 
     def has_any_user(self) -> bool:
         with self._lock, self._connect() as conn:
