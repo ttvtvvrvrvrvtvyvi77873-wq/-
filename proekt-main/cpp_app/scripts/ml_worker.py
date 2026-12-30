@@ -1329,10 +1329,8 @@ def main() -> None:
         source = _camera_source(row.get("source", "0"))
         source_index = source if isinstance(source, int) else -1
         engine = CameraEngine(store, FaceDetectorHelper(), recognition_semaphore)
-        engine.publish_desktop_frames = not any(
-            worker.running and worker.publish_desktop_frames
-            for worker in camera_workers.values()
-        )
+        # Каждый поток публикует отдельный web bridge файл по своему camera_id.
+        engine.publish_desktop_frames = True
         label = f"{row.get('name', f'Камера #{camera_id}')} · {row.get('zone', '')}".strip(" ·")
         if not engine.start(
             camera_index=source_index,
