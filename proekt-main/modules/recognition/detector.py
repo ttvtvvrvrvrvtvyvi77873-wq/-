@@ -299,6 +299,7 @@ class FaceDetectorHelper:
 MEDIAPIPE_OK = False
 _MP_FACE_MESH = None
 _mp_lock = __import__("threading").Lock()
+_mp_process_lock = __import__("threading").Lock()
 
 try:  # pragma: no cover - опциональная зависимость
     import mediapipe as _mp  # type: ignore
@@ -358,7 +359,8 @@ def blink_detected(frame_bgr: Any, face_id: int = 0) -> Optional[bool]:
         return None
     try:
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        res = mesh.process(rgb)
+        with _mp_process_lock:
+            res = mesh.process(rgb)
         state = _eye_state.setdefault(face_id, [0.0, 0.0])  # [was_closed, prev_open]
         if not res.multi_face_landmarks:
             state[0] = 0.0
