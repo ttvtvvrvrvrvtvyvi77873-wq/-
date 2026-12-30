@@ -1694,12 +1694,13 @@ def main() -> None:
                 source=str(req.get("source", "0")),
             )
             shared_db.log_admin_action("local-admin@control-plane", f"Добавил камеру: {cam['name']} ({cam['zone']})", "bi-camera-video", "success")
-            emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+            _emit_camera_list()
             emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             emit({"event": "toast", "kind": "success", "message": f"Камера добавлена: {cam['name']}"})
 
         elif cmd == "delete_camera":
             cid = int(req.get("id", 0))
+            _stop_camera_row(cid)
             if cam_registry.delete_camera(cid):
                 shared_db.log_admin_action("local-admin@control-plane", f"Удалил камеру ID={cid}", "bi-camera-video-off", "warning")
                 emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
