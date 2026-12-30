@@ -70,7 +70,7 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "analytics_operator", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", ""], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+    _grant(db, "analytics_operator", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
 def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) -> None:
@@ -900,8 +900,8 @@ def test_existing_plaintext_session_tokens_are_migrated_once(tmp_path: Path) -> 
             """INSERT INTO users
             (id, first_name, last_name, email, phone, role, account_status,
              requested_role, linked_person_name, password_hash, created_at)
-            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'manager',
-                    'approved', 'manager', '', ?, ?)""",
+            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'legacy_role',
+                    'approved', 'legacy_role', '', ?, ?)""",
             (hash_password("LegacyPass123!"), now),
         )
         conn.execute(
@@ -1086,15 +1086,15 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
         self_scoped=True,
     )
     org_reader = db.create_user(
-        "Carol", "Manager", "carol@example.test", "CarolPass123!",
+        "Carol", "Operator", "carol@example.test", "CarolPass123!",
         role="org_reader", account_status="approved",
     )
     org_reader_headers = {"Authorization": "Bearer " + db.create_session(org_reader["id"])}
-    all_rows = client.get("/api/attendance", headers=manager_headers)
+    all_rows = client.get("/api/attendance", headers=legacy_role_headers)
     assert all_rows.status_code == 200
     assert {row["name"] for row in all_rows.get_json()["items"]} == {"Alice Example", "Bob Example"}
     assert all_rows.get_json()["self_scoped"] is False
-    org_dashboard = client.get("/api/dashboard", headers=manager_headers)
+    org_dashboard = client.get("/api/dashboard", headers=legacy_role_headers)
     assert org_dashboard.status_code == 200
     assert org_dashboard.get_json()["mode"] == "organization"
 
