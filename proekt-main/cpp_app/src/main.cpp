@@ -161,6 +161,7 @@ struct CameraItem {
     std::string zone;
     std::string source;
     bool active = true;
+    bool running = false;
 };
 
 struct AuditItem {
@@ -251,6 +252,8 @@ struct AppState {
     std::vector<AccountItem> accounts;
     std::string roles_summary;
     std::vector<CameraItem> cameras;
+    std::unordered_map<int, std::vector<char>> live_camera_frames;
+    std::unordered_map<int, bool> running_camera_ids;
     std::vector<AuditItem> audit;
     VaultInfo vault;
     std::vector<std::string> logs;
@@ -1226,16 +1229,46 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
     fill_round_rect(g, cam_rect, 14.0f, gp_color(st->pal.log_bg));
     stroke_round_rect(g, cam_rect, 14.0f, gp_color(st->camera_running ? st->pal.border_active : st->pal.border), st->camera_running ? 1.5f : 1.0f);
 
-    if (st->camera_running && !st->live_bmp.empty()) {
+    if (!st->cameras.empty()) {
+        const size_t count = st->cameras.size();
+        const int cols = std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count)))));
+        const int rows = static_cast<int>((count + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols));
+        const float gap = 7.0f;
+        const float tile_w = (cam_rect.Width - gap * static_cast<float>(cols + 1)) / static_cast<float>(cols);
+        const float tile_h = (cam_rect.Height - gap * static_cast<float>(rows + 1)) / static_cast<float>(rows);
+        for (size_t i = 0; i < count; ++i) {
+            const int col = static_cast<int>(i % static_cast<size_t>(cols));
+            const int row = static_cast<int>(i / static_cast<size_t>(cols));
+            const Gdiplus::RectF tile{
+                cam_rect.X + gap + static_cast<float>(col) * (tile_w + gap),
+                cam_rect.Y + gap + static_cast<float>(row) * (tile_h + gap),
+                tile_w, tile_h
+            };
+            const auto& cam = st->cameras[i];
+            fill_round_rect(g, tile, 9.0f, gp_color(st->pal.window_bg));
+            stroke_round_rect(g, tile, 9.0f, gp_color(cam.running ? st->pal.border_active : st->pal.border), cam.running ? 1.4f : 1.0f);
+            auto frame_it = st->live_camera_frames.find(cam.id);
+            if (frame_it != st->live_camera_frames.end() && !frame_it->second.empty()) {
+                draw_bmp_in_rect(g, frame_it->second, tile, 9.0f);
+            } else {
+                const std::wstring state = cam.running ? L"ОЖИДАНИЕ КАДРА" : L"ОТКЛЮЧЕНА";
+                draw_text(g, state, {tile.X + 5, tile.Y + tile.Height * 0.42f, tile.Width - 10, 20},
+                          10.0f, gp_color(st->pal.text_muted), true, Gdiplus::StringAlignmentCenter);
+            }
+            const float label_h = std::min(20.0f, std::max(14.0f, tile.Height * 0.18f));
+            Gdiplus::SolidBrush label_bg(Gdiplus::Color(165, 8, 14, 24));
+            g.FillRectangle(&label_bg, tile.X, tile.Y + tile.Height - label_h, tile.Width, label_h);
+            draw_text(g, utf8_to_wide(cam.name), {tile.X + 5, tile.Y + tile.Height - label_h, tile.Width - 10, label_h},
+                      9.5f, Gdiplus::Color(255, 238, 244, 255), true, Gdiplus::StringAlignmentNear);
+        }
+    } else if (st->camera_running && !st->live_bmp.empty()) {
         draw_bmp_in_rect(g, st->live_bmp, cam_rect, 14.0f);
         stroke_round_rect(g, cam_rect, 14.0f, gp_color(st->pal.border_active), 1.5f);
     } else {
-        // Аккуратная векторная рамка FaceID по центру пока камера выключена
         const float cx = cam_rect.X + cam_rect.Width * 0.5f;
         const float cy = cam_rect.Y + cam_rect.Height * 0.44f;
         Gdiplus::Pen reticle(gp_color(st->pal.accent, 180), 2.2f);
-        const float s = 34.0f;
-        const float arm = 12.0f;
+        const float s = 34.0f, arm = 12.0f;
         g.DrawLine(&reticle, cx - s, cy - s, cx - s + arm, cy - s);
         g.DrawLine(&reticle, cx - s, cy - s, cx - s, cy - s + arm);
         g.DrawLine(&reticle, cx + s, cy - s, cx + s - arm, cy - s);
@@ -1245,11 +1278,11 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
         g.DrawLine(&reticle, cx + s, cy + s, cx + s - arm, cy + s);
         g.DrawLine(&reticle, cx + s, cy + s, cx + s, cy + s - arm);
         g.DrawEllipse(&reticle, cx - 14.0f, cy - 18.0f, 28.0f, 34.0f);
-
         const std::wstring hint = st->cv2_ok
-                                      ? L"Нажмите «Запустить камеру» для распознавания лиц"
-                                      : L"Установите OpenCV в разделе «Настройки» для запуска камеры";
-        draw_text(g, hint, {cam_rect.X + 20, cy + 48, cam_rect.Width - 40, 24}, 13.0f, gp_color(st->pal.text_muted), false, Gdiplus::StringAlignmentCenter);
+            ? L"Добавьте камеры в разделе «Камеры и зоны», затем нажмите «Запустить все»"
+            : L"Установите OpenCV в разделе «Система» для запуска камер";
+        draw_text(g, hint, {cam_rect.X + 20, cy + 48, cam_rect.Width - 40, 24}, 13.0f,
+                  gp_color(st->pal.text_muted), false, Gdiplus::StringAlignmentCenter);
     }
 
     // Правая область: мини-лента последних событий в стиле строк INCY
@@ -2076,24 +2109,40 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         st->inside_count = json_get_int(json_line, "inside_count", st->inside_count);
         st->bridge->send_command("{\"cmd\":\"list_journal\"}");
     } else if (ev == "camera_started") {
-        st->camera_running = true;
-        show_toast(st, "Веб-камера FaceID запущена", "success");
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids[camera_id] = true;
+        st->camera_running = !st->running_camera_ids.empty();
+        show_toast(st, json_get_string(json_line, "camera_label", "Камера") + " подключена", "success");
+    } else if (ev == "camera_worker_stopped") {
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids.erase(camera_id);
+        st->live_camera_frames.erase(camera_id);
+        st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_stopped") {
         st->camera_running = false;
+        st->running_camera_ids.clear();
+        st->live_camera_frames.clear();
         st->live_bmp.clear();
     } else if (ev == "camera_error") {
-        st->camera_running = false;
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids.erase(camera_id);
+        st->camera_running = !st->running_camera_ids.empty();
         show_toast(st, json_get_string(json_line, "message", "Ошибка камеры"), "error");
     } else if (ev == "frame") {
         st->live_faces = json_get_int(json_line, "faces");
         st->live_latency_ms = json_get_int(json_line, "latency_ms");
         st->live_confidence = json_get_int(json_line, "confidence_pct");
         st->live_matched_name = json_get_string(json_line, "matched_name");
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
         const std::string path = json_get_string(json_line, "path");
         if (!path.empty()) {
             std::ifstream in(std::filesystem::path(utf8_to_wide(path)), std::ios::binary);
             if (in.is_open()) {
-                st->live_bmp.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                std::vector<char> bytes(std::istreambuf_iterator<char>(in), {});
+                if (!bytes.empty()) {
+                    st->live_camera_frames[camera_id] = bytes;
+                    st->live_bmp = std::move(bytes);
+                }
             }
         }
     } else if (ev == "toast") {
