@@ -917,8 +917,12 @@ def create_app(
         os.environ.get("FACEACCESS_DESKTOP_DATA_DIR") or str(_ROOT / "desktop_data")
     ).resolve()
     live_bridge_dir = (desktop_data_dir / "live_bridge").resolve()
-    live_web_frame_path = live_bridge_dir / "live_web.jpg"
-    live_web_meta_path = live_bridge_dir / "live_web_meta.json"
+    def _desktop_live_paths(camera_id: str) -> tuple[Path, Path]:
+        safe_id = "".join(ch for ch in str(camera_id or "0") if ch.isalnum() or ch in "_-") or "0"
+        return (
+            live_bridge_dir / f"live_web_{safe_id}.jpg",
+            live_bridge_dir / f"live_web_meta_{safe_id}.json",
+        )
     journal_photos_dir = (desktop_data_dir / "journal_photos").resolve()
     web_inbox_dir = (desktop_data_dir / "web_inbox").resolve()
     _web_snap_lock = threading.Lock()
@@ -1108,28 +1112,31 @@ def create_app(
             self._camera_source: str = "0"
             self._last_error: str = ""
 
-        def read_desktop_meta(self) -> Optional[Dict[str, Any]]:
+        def read_desktop_meta(self, requested_id: str = "0") -> Optional[Dict[str, Any]]:
+            frame_path, meta_path = _desktop_live_paths(requested_id)
             try:
-                if not live_web_meta_path.exists():
+                if not meta_path.exists():
                     return None
-                meta = json.loads(live_web_meta_path.read_text(encoding="utf-8"))
-                if not isinstance(meta, dict):
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict) or str(meta.get("camera_id", requested_id)) != str(requested_id):
                     return None
                 age = time.time() - float(meta.get("updated_at", 0.0))
-                if meta.get("active") and age < 5.0 and live_web_frame_path.exists():
+                if meta.get("active") and age < 5.0 and frame_path.exists():
                     meta["age_sec"] = round(max(0.0, age), 2)
                     return meta
             except Exception:
                 pass
             return None
 
-        def get_state(self) -> Dict[str, Any]:
+        def get_state(self, requested_id: str = "0") -> Dict[str, Any]:
             configured = database.list_cameras()
-            desktop = self.read_desktop_meta()
+            frame_path, _ = _desktop_live_paths(requested_id)
+            desktop = self.read_desktop_meta(requested_id)
             if desktop is not None:
                 return {
                     "active": True,
                     "source": "desktop_app",
+                    "camera_id": str(requested_id),
                     "camera_index": desktop.get("camera_index", 0),
                     "camera_label": desktop.get("camera_label") or "Камера Cerberus.exe",
                     "frame_width": int(desktop.get("frame_width", 1280) or 1280),
@@ -1139,7 +1146,7 @@ def create_app(
                     "matched_action": str(desktop.get("matched_action", "")),
                     "confidence_pct": int(desktop.get("confidence_pct", 0)),
                     "latency_ms": int(desktop.get("latency_ms", 0)),
-                    "has_frame": live_web_frame_path.exists(),
+                    "has_frame": frame_path.exists(),
                     "configured_cameras": configured,
                 }
             with self._lock:
@@ -1166,24 +1173,25 @@ def create_app(
                 "configured_cameras": configured,
             }
 
-        def get_latest_jpeg(self) -> Optional[bytes]:
-            jpeg_bytes, _, _ = self.get_latest_jpeg_with_etag("")
+        def get_latest_jpeg(self, requested_id: str = "0") -> Optional[bytes]:
+            jpeg_bytes, _, _ = self.get_latest_jpeg_with_etag("", requested_id)
             return jpeg_bytes
 
-        def get_latest_jpeg_with_etag(self, client_etag: str = "") -> tuple[Optional[bytes], str, bool]:
+        def get_latest_jpeg_with_etag(self, client_etag: str = "", requested_id: str = "0") -> tuple[Optional[bytes], str, bool]:
             """
             Возвращает `(jpeg_bytes, etag, not_modified)`.
             Если кадр не менялся с прошлого запроса (`If-None-Match == etag`),
             возвращает `(None, etag, True)` без повторного чтения и передачи байтов!
             """
             clean_client = str(client_etag or "").strip()
-            if self.read_desktop_meta() is not None:
+            frame_path, _ = _desktop_live_paths(requested_id)
+            if self.read_desktop_meta(requested_id) is not None:
                 try:
-                    st = live_web_frame_path.stat()
+                    st = frame_path.stat()
                     etag = f'"{st.st_mtime_ns}-{st.st_size}"'
                     if clean_client and clean_client == etag:
                         return None, etag, True
-                    return live_web_frame_path.read_bytes(), etag, False
+                    return frame_path.read_bytes(), etag, False
                 except Exception:
                     return None, "", False
             with self._lock:
@@ -1219,7 +1227,7 @@ def create_app(
 
         def start(self, requested_id: str = "") -> Dict[str, Any]:
             # Если Cerberus.exe уже транслирует камеру — подключаемся к его потоку, не ломая DirectShow!
-            desktop = self.read_desktop_meta()
+            desktop = self.read_desktop_meta(requested_id)
             if desktop is not None:
                 return {
                     "ok": True,
@@ -1278,7 +1286,7 @@ def create_app(
                             if not self._running:
                                 break
                         # Если админ запустил камеру в Cerberus.exe — уступаем устройство ему
-                        if self.read_desktop_meta() is not None:
+                        if self.read_desktop_meta(requested_id) is not None:
                             break
                         ok, frame = cap.read()
                         if not ok or frame is None:
@@ -1317,18 +1325,30 @@ def create_app(
             if t is not None and t.is_alive():
                 t.join(timeout=1.5)
 
-    camera_bridge = _ServerCameraBridge()
+    _camera_bridges: Dict[str, _ServerCameraBridge] = {}
+    _camera_bridges_lock = threading.Lock()
+
+    def _camera_bridge_for(camera_id: str) -> _ServerCameraBridge:
+        key = str(camera_id or "0").strip() or "0"
+        with _camera_bridges_lock:
+            bridge = _camera_bridges.get(key)
+            if bridge is None:
+                bridge = _ServerCameraBridge()
+                _camera_bridges[key] = bridge
+            return bridge
 
     @app.get("/api/camera/live-state")
     @require_auth(permission="camera:view")
     def api_camera_live_state():
-        return jsonify(camera_bridge.get_state())
+        camera_id = str(request.args.get("camera_id") or "0").strip()
+        return jsonify(_camera_bridge_for(camera_id).get_state(camera_id))
 
     @app.get("/api/camera/live-frame")
     @require_auth(permission="camera:view")
     def api_camera_live_frame():
+        camera_id = str(request.args.get("camera_id") or "0").strip()
         client_etag = request.headers.get("If-None-Match", "")
-        jpeg_bytes, etag, not_modified = camera_bridge.get_latest_jpeg_with_etag(client_etag)
+        jpeg_bytes, etag, not_modified = _camera_bridge_for(camera_id).get_latest_jpeg_with_etag(client_etag, camera_id)
         if not_modified:
             return Response(
                 b"",
@@ -1371,14 +1391,17 @@ def create_app(
     @require_auth(permission="camera:recognize")
     def api_camera_server_start():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "")).strip()
-        return jsonify(camera_bridge.start(cam_id))
+        cam_id = str(payload.get("camera_id", "0")).strip() or "0"
+        return jsonify(_camera_bridge_for(cam_id).start(cam_id))
 
     @app.post("/api/camera/server-stop")
     @require_auth(permission="camera:recognize")
     def api_camera_server_stop():
-        camera_bridge.stop()
-        return jsonify({"ok": True, "state": camera_bridge.get_state()})
+        payload = request.get_json(silent=True) or {}
+        cam_id = str(payload.get("camera_id", "0")).strip() or "0"
+        bridge = _camera_bridge_for(cam_id)
+        bridge.stop()
+        return jsonify({"ok": True, "state": bridge.get_state(cam_id)})
 
     @app.post("/api/camera/server-snap")
     @require_auth(permission="camera:recognize")
