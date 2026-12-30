@@ -32,7 +32,7 @@
     reports: "Отчёты",
     notifications: "Уведомления",
     profile: "Мой профиль и пароль",
-    settings: "Консоль администратора (Control Plane)",
+    settings: "Информация о системе",
   };
 
   function getCachedUser() {
