@@ -17,10 +17,10 @@ ROLE_DEFINITIONS: Dict[str, Dict[str, object]] = {}
 
 def normalize_role(role: str) -> str:
     """Нормализует динамический код роли, не ограничивая его фиксированным списком."""
-    clean = str(role or "employee").strip().lower()
+    clean = str(role or "").strip().lower()
     if clean and clean.isascii() and all(ch.isalnum() or ch in "_-" for ch in clean):
         return clean
-    return "employee"
+    return ""
 
 
 def get_role_label(role: str, database: Optional[Any] = None) -> str:
