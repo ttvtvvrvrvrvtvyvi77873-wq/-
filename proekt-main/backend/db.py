@@ -446,7 +446,7 @@ class Database:
             # Its old role is removed like every other role, but the account is not
             # blocked: Control Plane remains the only place where it is managed.
             conn.execute(
-                "UPDATE users SET role='', account_status=CASE WHEN role='manager' THEN 'approved' ELSE 'blocked' END "
+                "UPDATE users SET role='', account_status=CASE WHEN role='manager' AND account_status='approved' THEN 'approved' ELSE 'blocked' END "
                 f"WHERE role IN ({placeholders})",
                 legacy_roles,
             )
