@@ -2,9 +2,8 @@
  * Управление светлой и тёмной темой для нативного C++17 приложения (`cpp_app/src/theme.hpp`).
  * ============================================================================================
  *
- * Вдохновлено современным чистым десктоп-дизайном (тёмный графит + аккуратные карточки +
- * плавное синее/индиго выделение активной строки + цветные индикаторы статуса) с мгновенным
- * переключением на чистую светлую тему.
+ * Matrix-inspired control-room design: near-black green surfaces, restrained phosphor
+ * highlights, readable telemetry and a separate light mode.
  */
 
 #pragma once
@@ -78,29 +77,29 @@ inline ThemePalette get_theme_palette(ThemeMode mode) {
     if (mode == ThemeMode::Dark) {
         return ThemePalette{
             ThemeMode::Dark,
-            {4, 10, 24},      // window_bg      (#040a18)
-            {5, 14, 32},      // titlebar_bg    (#050e20)
-            {4, 12, 28},      // sidebar_bg     (#040c1c)
-            {8, 22, 46},      // card_bg        (#08162e)
-            {12, 36, 68},     // card_hover     (#0c2444)
-            {10, 40, 78},     // card_selected  (#0a284e)
-            {36, 92, 140},    // border         (#245c8c)
-            {62, 197, 255},   // border_active  (#3ec5ff)
-            {215, 236, 255},  // text_primary   (#d7ecff)
-            {120, 164, 196},  // text_muted     (#78a4c4)
-            {18, 70, 120},    // brand_badge    (#124678)
-            {190, 236, 255},  // brand_text     (#beecff)
-            {28, 130, 210},   // accent         (#1c82d2)
-            {70, 190, 255},   // accent_hover   (#46beff)
-            {232, 247, 255},  // accent_text
-            {80, 210, 170},   // tag_green
-            {62, 197, 255},   // tag_blue
-            {226, 178, 72},   // tag_amber
-            {52, 211, 153},   // success
-            {245, 191, 66},   // warning
-            {255, 90, 106},   // danger
-            {3, 8, 18},       // log_bg
-            {176, 220, 245},  // log_text
+            {2, 8, 5},       // window_bg      (#020805)
+            {3, 15, 8},      // titlebar_bg    (#030f08)
+            {2, 11, 7},      // sidebar_bg     (#020b07)
+            {5, 19, 11},     // card_bg        (#05130b)
+            {9, 33, 18},     // card_hover     (#092112)
+            {8, 44, 22},     // card_selected  (#082c16)
+            {23, 65, 41},    // border         (#174129)
+            {0, 245, 130},   // border_active  (#00f582)
+            {216, 255, 231}, // text_primary   (#d8ffe7)
+            {126, 174, 144}, // text_muted     (#7eae90)
+            {0, 75, 38},     // brand_badge    (#004b26)
+            {180, 255, 211}, // brand_text     (#b4ffd3)
+            {0, 145, 75},    // accent         (#00914b)
+            {0, 190, 100},   // accent_hover   (#00be64)
+            {235, 255, 242}, // accent_text
+            {0, 210, 110},   // tag_green
+            {38, 165, 102},  // tag_blue
+            {210, 170, 70},  // tag_amber
+            {0, 220, 130},   // success
+            {245, 191, 66},  // warning
+            {255, 90, 106},  // danger
+            {1, 5, 3},       // log_bg
+            {150, 245, 180}, // log_text
             true,
         };
     }
