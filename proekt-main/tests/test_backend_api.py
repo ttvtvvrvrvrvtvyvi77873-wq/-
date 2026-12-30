@@ -4,7 +4,7 @@
 
 Проверяют ВСЮ двухуровневую архитектуру (Control Plane + Data Plane + RBAC + модули):
 1. `backend/db.py` — хэширование паролей (`scrypt`), заявки на доступ (`pending -> approved -> blocked`),
-   роли RBAC (`manager`, `security`, `employee`, `staff`), камеры, посещаемость и аудит.
+   динамические роли RBAC из БД, камеры, посещаемость и аудит.
 2. `modules/*` — RBAC-матрица, Control Plane Guard, Yandex Cloud YDB / PostgreSQL / SQLite конфиг,
    бэкапы, SecretsVault (ротация AES-256/HMAC + маскирование), PresenceTracker и мониторинг здоровья.
 3. `backend/app.py` (Data Plane) —
@@ -79,7 +79,7 @@ def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) 
 
     assert db.list_roles() == []
     assert db.has_any_user() is False
-    assert "" not in {item["code"] for item in db.list_permissions()}
+    assert not any(item["code"].startswith("roles:") for item in db.list_permissions())
 
     reopened = Database(db_path)
     assert reopened.list_roles() == []
@@ -1085,11 +1085,11 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
         permissions=["dashboard:read", "attendance:read_all", "attendance:export"],
         self_scoped=True,
     )
-    manager = db.create_user(
+    org_reader = db.create_user(
         "Carol", "Manager", "carol@example.test", "CarolPass123!",
         role="org_reader", account_status="approved",
     )
-    manager_headers = {"Authorization": "Bearer " + db.create_session(manager["id"])}
+    org_reader_headers = {"Authorization": "Bearer " + db.create_session(org_reader["id"])}
     all_rows = client.get("/api/attendance", headers=manager_headers)
     assert all_rows.status_code == 200
     assert {row["name"] for row in all_rows.get_json()["items"]} == {"Alice Example", "Bob Example"}
