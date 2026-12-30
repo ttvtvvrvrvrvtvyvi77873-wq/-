@@ -159,6 +159,13 @@ class MLService:
                 existing.location = str(row.get("name") or f"Камера {camera_id}")
                 existing.zone = str(row.get("zone") or "default")
                 existing.stream_url = str(row.get("source") or "")
+                existing.threshold_pct = max(45, min(96, int(row.get("threshold_pct", 68) or 68)))
+                existing.fps = max(1, min(15, int(row.get("fps", 10) or 10)))
+                resolution_text = str(row.get("resolution") or "1280x720")
+                try:
+                    existing.resolution = tuple(int(part) for part in resolution_text.split("x", 1))
+                except (TypeError, ValueError):
+                    existing.resolution = (1280, 720)
                 if not db_active:
                     existing.is_active = False
                 self.registry.register_camera(existing)
@@ -170,6 +177,9 @@ class MLService:
                         zone=str(row.get("zone") or "default"),
                         is_active=db_active,
                         stream_url=str(row.get("source") or ""),
+                        threshold_pct=max(45, min(96, int(row.get("threshold_pct", 68) or 68))),
+                        fps=max(1, min(15, int(row.get("fps", 10) or 10))),
+                        resolution=tuple(int(part) for part in str(row.get("resolution") or "1280x720").split("x", 1)),
                     )
                 )
         for existing in self.registry.list_cameras():
@@ -304,12 +314,18 @@ class MLService:
         rec_cfg = settings.get("recognition", {})
         templates = settings.get("notification_templates", {})
 
+        camera_config = self.registry.get_camera(str(camera_id))
+        threshold_override = (
+            float(camera_config.threshold_pct) / 100.0
+            if camera_config is not None else None
+        )
         reid_out = self.reid.process_frame(
             frame,
             camera_id=camera_id,
             database=self.faces_db,
             model_name=str(rec_cfg.get("model_name", "ArcFace")),
-            use_adaptive_threshold=True,
+            use_adaptive_threshold=threshold_override is None,
+            threshold_override=threshold_override,
         )
         if reid_out.get("status") == "rate_limited":
             return reid_out
