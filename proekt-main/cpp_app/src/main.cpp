@@ -149,6 +149,8 @@ struct AccountItem {
     std::string role_label;
     std::string account_status;  // pending | approved | blocked
     std::string requested_role;
+    std::string requested_role_label;
+    std::string requested_permissions;
     std::string linked_person_name;
     std::string department;
 };
@@ -1556,7 +1558,7 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
             draw_text(g, status_txt, {row.X + row.Width - 110, row.Y + 10, 94, 20}, 11.5f, gp_color(status_col), true, Gdiplus::StringAlignmentFar);
 
             const std::wstring meta = L"Роль: " + utf8_to_wide(u.role_label.empty() ? u.role : u.role_label) +
-                                      L"  ·  Запрошено: " + utf8_to_wide(u.requested_role.empty() ? u.role : u.requested_role);
+                                      L"  ·  Желаемая роль: " + utf8_to_wide(u.requested_role_label.empty() ? u.requested_role : u.requested_role_label);
             draw_text(g, meta, {row.X + 16, row.Y + 34, 340, 18}, 11.5f, gp_color(st->pal.tag_blue));
 
             // Роль выбирается администратором из динамического каталога (вводом её кода).
@@ -2007,6 +2009,8 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             a.role_label = json_get_string(obj, "role_label");
             a.account_status = json_get_string(obj, "account_status", "approved");
             a.requested_role = json_get_string(obj, "requested_role");
+            a.requested_role_label = json_get_string(obj, "requested_role_label");
+            a.requested_permissions = json_get_string(obj, "requested_permissions");
             a.linked_person_name = json_get_string(obj, "linked_person_name");
             a.department = json_get_string(obj, "department");
             if (a.account_status == "pending") ++pending;
