@@ -506,7 +506,7 @@ class Database:
         linked_person_name: str = "",
         requested_permissions: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
-        """Creates a pending request; a declined request may be submitted again."""
+        """Создаёт заявку pending; отклонённую заявку можно отправить повторно."""
         clean_email = email.strip().lower()
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
         requested = list(dict.fromkeys(str(x).strip() for x in (requested_permissions or []) if str(x).strip()))
