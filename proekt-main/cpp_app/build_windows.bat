@@ -157,7 +157,7 @@ if defined GPP_BIN goto :BUILD_MINGW
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VS_PATH="
 if exist "%VSWHERE%" (
-    for /f "usebackq tokens=*" %%I in (\`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath\`) do set "VS_PATH=%%I"
+    for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
 )
 if defined VS_PATH goto :BUILD_MSVC
 
