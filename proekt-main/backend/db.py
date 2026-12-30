@@ -316,7 +316,11 @@ class Database:
             if "account_status" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'approved'")
             if "requested_role" not in user_cols:
-                conn.execute("ALTER TABLE users ADD COLUMN requested_role TEXT NOT NULL DEFAULT 'employee'")
+                conn.execute("ALTER TABLE users ADD COLUMN requested_role TEXT NOT NULL DEFAULT ''")
+            if "requested_role_label" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN requested_role_label TEXT NOT NULL DEFAULT ''")
+            if "requested_permissions_json" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN requested_permissions_json TEXT NOT NULL DEFAULT '[]'")
             if "linked_person_name" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN linked_person_name TEXT DEFAULT ''")
 
@@ -428,16 +432,16 @@ class Database:
         last_name: str,
         email: str,
         password: str,
-        role: str = "manager",
+        role: str = "",
         phone: str = "",
         account_status: str = AccountStatus.APPROVED.value,
-        requested_role: Optional[str] = None,
+        requested_role: Optional[str] = "",
         linked_person_name: str = "",
     ) -> Dict[str, Any]:
         now = _utc_iso()
         clean_email = email.strip().lower()
-        norm_role = normalize_role(role)
-        req_role = normalize_role(requested_role or norm_role)
+        norm_role = str(role or "").strip().lower()
+        req_role = str(requested_role or "").strip().lower()
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
         with self._lock, self._connect() as conn:
             cur = conn.execute(
