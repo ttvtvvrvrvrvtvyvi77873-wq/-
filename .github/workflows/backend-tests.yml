@@ -46,3 +46,13 @@ jobs:
           path: cerberus-project-main.zip
           if-no-files-found: error
           retention-days: 30
+
+  windows-desktop-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure desktop application
+        run: cmake -S proekt-main/cpp_app -B build
+      - name: Build desktop application
+        run: cmake --build build --config Release
