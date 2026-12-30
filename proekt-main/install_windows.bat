@@ -86,7 +86,7 @@ if errorlevel 1 goto :FAIL
 
 echo.
 echo [5/5] Проверка ключевых модулей...
-".venv\Scripts\python.exe" -c "import importlib.util,sys; names=['cv2','numpy','PIL','flask','psutil','insightface','onnxruntime','deepface','tensorflow','tf_keras','cryptography']; missing=[n for n in names if importlib.util.find_spec(n) is None]; print('Не найдены:', ', '.join(missing) if missing else 'нет'); sys.exit(bool(missing))"
+".venv\Scripts\python.exe" -c "import importlib.util,sys; names=['cv2','numpy','PIL','flask','psutil','insightface','onnxruntime','deepface','tensorflow','tf_keras','cryptography','pyttsx3']; missing=[n for n in names if importlib.util.find_spec(n) is None]; print('Не найдены:', ', '.join(missing) if missing else 'нет'); sys.exit(bool(missing))"
 if errorlevel 1 goto :FAIL
 
 echo.
