@@ -1236,7 +1236,80 @@ def main() -> None:
     detector = FaceDetectorHelper()
     store = DesktopStore(detector, shared_db)
     camera = CameraEngine(store, detector)
-    _extra_cameras: Dict[int, CameraEngine] = {}
+    camera_workers: Dict[int, CameraEngine] = {}
+
+    def _emit_camera_list() -> None:
+        items = []
+        for row in cam_registry.list_cameras():
+            item = dict(row)
+            worker = camera_workers.get(int(item["id"]))
+            item["running"] = bool(worker and worker.running)
+            items.append(item)
+        emit({"event": "cameras_list", "items": items})
+
+    def _camera_source(value: Any) -> Any:
+        source = str(value if value is not None else "0").strip() or "0"
+        return int(source) if source.isdigit() else source
+
+    def _start_camera_row(row: Dict[str, Any], threshold: int) -> bool:
+        camera_id = int(row.get("id", 0))
+        existing = camera_workers.get(camera_id)
+        if existing and existing.running:
+            return True
+        if existing:
+            existing.stop()
+        source = _camera_source(row.get("source", "0"))
+        source_index = source if isinstance(source, int) else -1
+        engine = CameraEngine(store, FaceDetectorHelper())
+        engine.publish_desktop_frames = not any(
+            worker.running and worker.publish_desktop_frames
+            for worker in camera_workers.values()
+        )
+        label = f"{row.get('name', f'Камера #{camera_id}')} · {row.get('zone', '')}".strip(" ·")
+        if not engine.start(
+            camera_index=source_index,
+            threshold_pct=threshold,
+            label=label,
+            camera_id=camera_id,
+            source=source,
+        ):
+            return False
+        camera_workers[camera_id] = engine
+        return True
+
+    def _stop_camera_row(camera_id: int) -> None:
+        engine = camera_workers.pop(int(camera_id), None)
+        if engine is None:
+            return
+        was_primary = engine.publish_desktop_frames
+        engine.stop()
+        if was_primary:
+            replacement = next((w for w in camera_workers.values() if w.running), None)
+            if replacement is not None:
+                replacement.publish_desktop_frames = True
+
+    def _start_all_cameras(threshold: int, fallback_index: int = 0) -> None:
+        rows = [row for row in cam_registry.list_cameras() if bool(row.get("active", True))]
+        if not rows:
+            rows = [{
+                "id": 0, "name": f"Камера #{fallback_index}", "zone": "Локальная",
+                "source": str(fallback_index), "active": True,
+            }]
+        for row in rows:
+            _start_camera_row(row, threshold)
+        _emit_camera_list()
+
+    def _stop_all_cameras() -> None:
+        for camera_id in list(camera_workers):
+            _stop_camera_row(camera_id)
+        emit({"event": "camera_stopped"})
+        _emit_camera_list()
+
+    def _primary_camera() -> CameraEngine:
+        for worker in camera_workers.values():
+            if worker.running:
+                return worker
+        return camera
 
     def send_status() -> None:
         web_st = web_ctrl.status()
@@ -1260,7 +1333,7 @@ def main() -> None:
                 "cv2_ok": _rec_det.CV2_OK,
                 "ml_ok": ML_OK,
                 "ml_module": ML_MODULE_NAME,
-                "camera_running": camera.running,
+                "camera_running": any(worker.running for worker in camera_workers.values()),
                 "people_count": len(store.public_people()),
                 "inside_count": store.inside_count(),
                 "today_visits": store.today_visits_count(),
@@ -1284,7 +1357,7 @@ def main() -> None:
 
     def send_control_plane_lists() -> None:
         emit({"event": "accounts_list", "items": shared_db.list_users()})
-        emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+        _emit_camera_list()
         emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
         emit({"event": "vault_status", "data": vault.get_masked_status()})
         emit({"event": "backups_list", "items": list_local_backups(BACKUP_DIR)})
@@ -1383,7 +1456,7 @@ def main() -> None:
             emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
         elif cmd == "list_cameras":
-            emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+            _emit_camera_list()
 
         elif cmd == "list_audit":
             emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
@@ -1392,8 +1465,11 @@ def main() -> None:
             emit({"event": "vault_status", "data": vault.get_masked_status()})
 
         elif cmd == "set_threshold":
-            camera.threshold_pct = max(45, min(96, int(req.get("threshold_pct", 68))))
-            emit_log(f"[ML] Порог совпадения изменён на {camera.threshold_pct}%.")
+            threshold = max(45, min(96, int(req.get("threshold_pct", 68))))
+            for worker in camera_workers.values():
+                worker.threshold_pct = threshold
+            camera.threshold_pct = threshold
+            emit_log(f"[ML] Порог совпадения изменён на {threshold}%.")
 
         # --- 1. Веб-сервер Data Plane (вкл/выкл 1 кнопкой) ---
         elif cmd == "web_toggle":
@@ -1747,9 +1823,9 @@ def main() -> None:
             descs: List[List[float]] = []
             note = "Человек добавлен в базу."
             if from_camera:
-                photo_path, descs, note = camera.capture_face_for_enrollment(cam_idx)
+                photo_path, descs, note = _primary_camera().capture_face_for_enrollment(cam_idx)
             elif photo_path:
-                photo_path, descs = camera.extract_from_photo_file(photo_path)
+                photo_path, descs = _primary_camera().extract_from_photo_file(photo_path)
                 note = "Человек добавлен с фото (ML обучен)." if descs else "Человек добавлен с фото."
 
             store.add_person(name=name, group=group, photo_path=photo_path, descriptors=descs)
@@ -1777,47 +1853,51 @@ def main() -> None:
         elif cmd == "start_camera":
             cam_idx = int(req.get("camera_index", 0))
             thr = int(req.get("threshold_pct", 68))
-            cams = cam_registry.list_cameras()
-            matched_cam = next((c for c in cams if str(c.get("source")) == str(cam_idx)), None)
-            lbl = f"{matched_cam['name']} · {matched_cam['zone']}" if matched_cam else f"Камера #{cam_idx}"
-            camera.publish_desktop_frames = True
-            camera.start(camera_index=cam_idx, threshold_pct=thr, label=lbl)
+            _start_all_cameras(thr, cam_idx)
+            send_status()
+
+        elif cmd == "connect_camera":
+            camera_id = int(req.get("id", 0))
+            row = next((item for item in cam_registry.list_cameras() if int(item["id"]) == camera_id), None)
+            if row is None:
+                emit({"event": "toast", "kind": "error", "message": "Камера не найдена в реестре."})
+            else:
+                ok = _start_camera_row(row, int(req.get("threshold_pct", 68)))
+                emit({"event": "toast", "kind": "success" if ok else "error", "message": f"Камера {row['name']}: {'подключена' if ok else 'ошибка запуска'}."})
+            _emit_camera_list()
+            send_status()
+
+        elif cmd == "disconnect_camera":
+            camera_id = int(req.get("id", 0))
+            _stop_camera_row(camera_id)
+            _emit_camera_list()
             send_status()
 
         elif cmd == "scan_cameras":
             from modules.cameras.manager import probe_local_cameras
 
             thr = int(req.get("threshold_pct", camera.threshold_pct or 68))
-            max_index = int(req.get("max_index", 6))
+            max_index = max(0, min(64, int(req.get("max_index", 16))))
             found = probe_local_cameras(max_index)
+            existing_sources = {str(item.get("source", "")).strip() for item in cam_registry.list_cameras()}
+            for index in found:
+                if str(index) not in existing_sources:
+                    cam_registry.add_camera(f"Камера #{index}", "Автообнаружение", str(index))
             if not found:
-                emit({"event": "toast", "kind": "warning", "message": "Локальные камеры не найдены (0..%s)." % max_index})
-                emit({"event": "cameras_scan", "indices": []})
+                emit({"event": "toast", "kind": "warning", "message": f"Локальные камеры не найдены (0..{max_index})."})
             else:
-                primary = found[0]
-                camera.publish_desktop_frames = True
-                camera.start(camera_index=primary, threshold_pct=thr, label=f"Камера #{primary}")
-                for extra in list(_extra_cameras.values()):
-                    extra.stop()
-                _extra_cameras.clear()
-                for idx in found[1:]:
-                    eng = CameraEngine(store, detector)
-                    eng.publish_desktop_frames = False
-                    eng.start(camera_index=idx, threshold_pct=thr, label=f"Камера #{idx}")
-                    _extra_cameras[idx] = eng
-                emit({"event": "cameras_scan", "indices": found, "primary": primary})
-                emit({"event": "toast", "kind": "success", "message": f"Камеры в отдельных потоках: {found}"})
+                _start_all_cameras(thr, found[0])
+                emit({"event": "cameras_scan", "indices": found})
+                emit({"event": "toast", "kind": "success", "message": f"Обнаружено камер: {len(found)}. Все зарегистрированные источники запускаются независимо."})
+            _emit_camera_list()
             send_status()
 
         elif cmd == "stop_camera":
-            camera.stop()
-            for extra in list(_extra_cameras.values()):
-                extra.stop()
-            _extra_cameras.clear()
+            _stop_all_cameras()
             send_status()
 
         elif cmd == "snap_recognize":
-            res = camera.snap_recognize()
+            res = _primary_camera().snap_recognize()
             if res.get("ok"):
                 emit({"event": "journal_list", "items": store.public_journal()})
                 emit({"event": "people_list", "items": store.public_people()})
@@ -1858,11 +1938,11 @@ def main() -> None:
             install_python_deps_async(on_reloaded=_after_install)
 
         elif cmd == "quit":
-            camera.stop()
+            _stop_all_cameras()
             web_ctrl.shutdown_on_app_exit()
             break
 
-    camera.stop()
+    _stop_all_cameras()
     web_ctrl.shutdown_on_app_exit()
 
 
