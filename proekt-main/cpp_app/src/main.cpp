@@ -2064,6 +2064,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             a.email = json_get_string(obj, "email");
             a.role = json_get_string(obj, "role");
             a.role_label = json_get_string(obj, "role_label");
+            if (a.role_label.empty()) a.role_label = a.role.empty() ? "Не назначена" : a.role;
             a.account_status = json_get_string(obj, "account_status", "approved");
             a.requested_role = json_get_string(obj, "requested_role");
             a.requested_role_label = json_get_string(obj, "requested_role_label");
@@ -2136,6 +2137,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
     } else if (ev == "camera_started") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids[camera_id] = true;
+        for (auto& cam : st->cameras) if (cam.id == camera_id) cam.running = true;
         st->camera_running = !st->running_camera_ids.empty();
         if (st->running_camera_ids.size() == 1) {
             show_toast(st, json_get_string(json_line, "camera_label", "Камера") + " подключена", "success");
@@ -2149,6 +2151,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
     } else if (ev == "camera_stopped") {
         st->camera_running = false;
         st->running_camera_ids.clear();
+        for (auto& cam : st->cameras) cam.running = false;
         st->live_camera_frames.clear();
         st->live_bmp.clear();
     } else if (ev == "camera_error") {
