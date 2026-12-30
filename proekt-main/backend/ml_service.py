@@ -287,7 +287,7 @@ class MLService:
     def recognize_frame(
         self,
         frame: np.ndarray,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
         with_extras: bool = False,
     ) -> Dict[str, Any]:
         """
