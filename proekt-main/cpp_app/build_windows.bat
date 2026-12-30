@@ -2,7 +2,7 @@
 setlocal
 
 echo ==============================================================
-echo   Cerberus v5.0 Builder (Control Plane + Web Data Plane)
+echo   Cerberus v5.0.0 Builder (Control Plane + Web Data Plane)
 echo ==============================================================
 echo.
 
