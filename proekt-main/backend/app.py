@@ -1406,15 +1406,16 @@ def create_app(
     @app.post("/api/camera/server-snap")
     @require_auth(permission="camera:recognize")
     def api_camera_server_snap():
-        jpeg_bytes = camera_bridge.get_latest_jpeg()
+        payload = request.get_json(silent=True) or {}
+        cam_id = str(payload.get("camera_id") or "0").strip() or "0"
+        bridge = _camera_bridge_for(cam_id)
+        jpeg_bytes = bridge.get_latest_jpeg(cam_id)
         if not jpeg_bytes:
             return jsonify({"status": "no_frame", "error": "Нет активного кадра камеры"}), 200
         from .ml_service import decode_image_bytes
 
         frame = decode_image_bytes(jpeg_bytes)
-        payload = request.get_json(silent=True) or {}
-        state = camera_bridge.get_state()
-        cam_id = str(payload.get("camera_id") or state.get("camera_label") or "cam-1").strip()
+        state = bridge.get_state(cam_id)
         if frame is not None:
             result = ml_service.recognize_frame(frame, camera_id=cam_id, with_extras=True)
         else:
@@ -1457,8 +1458,12 @@ def create_app(
     def api_cameras_grid():
         grid = ml_service.get_cameras_grid()
         configured = database.list_cameras()
-        live = camera_bridge.get_state()
-        return jsonify({**grid, "configured_cameras": configured, "live_stream": live})
+        live_streams = {
+            str(cam["id"]): _camera_bridge_for(str(cam["id"])).get_state(str(cam["id"]))
+            for cam in configured
+        }
+        live = next(iter(live_streams.values()), _camera_bridge_for("0").get_state("0"))
+        return jsonify({**grid, "configured_cameras": configured, "live_stream": live, "live_streams": live_streams})
 
     @app.post("/api/cameras")
     @app.put("/api/cameras/<int:camera_id>")
@@ -1471,7 +1476,7 @@ def create_app(
     @require_auth(permission="camera:view")
     def api_camera_heartbeat():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "cam-1"))
+        cam_id = str(payload.get("camera_id", "0"))
         ml_service.health.heartbeat(cam_id)
         return jsonify({"ok": True, "camera_id": cam_id})
 
