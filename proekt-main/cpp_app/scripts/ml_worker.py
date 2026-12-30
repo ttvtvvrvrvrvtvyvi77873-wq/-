@@ -920,11 +920,18 @@ class CameraEngine:
         cap = cv2_mod.VideoCapture(self.camera_source, backend)
         if not cap.isOpened():
             cap.release()
-            cap = cv2_mod.VideoCapture(self.camera_source)
+            for attempt in range(1, 6):
+                if not self.running:
+                    return
+                emit({"event": "camera_reconnecting", "camera_id": self.camera_id, "attempt": attempt})
+                time.sleep(min(2.0, 0.4 * attempt))
+                cap = cv2_mod.VideoCapture(self.camera_source, backend)
+                if cap.isOpened():
+                    break
+                cap.release()
         if not cap.isOpened():
-            cap.release()
             self.running = False
-            emit({"event": "camera_error", "camera_id": self.camera_id, "message": f"Не удалось открыть источник камеры {self.camera_source!s}. Проверьте подключение."})
+            emit({"event": "camera_error", "camera_id": self.camera_id, "message": f"Не удалось открыть источник камеры {self.camera_source!s} после 5 попыток."})
             return
 
         with self.capture_lock:
