@@ -11,16 +11,15 @@
   "use strict";
 
   const ALL_NAV_ITEMS = [
-    { page: "dashboard", href: "index.html", icon: "bi-grid-1x2-fill", label: "Главная", staffLabel: "Мой статус", employeeLabel: "Мои опоздания" },
+    { page: "dashboard", href: "index.html", icon: "bi-grid-1x2-fill", label: "Главная",  },
     { page: "camera", href: "camera.html", icon: "bi-camera-video-fill", label: "Камеры (Live)" },
-    { page: "attendance", href: "attendance.html", icon: "bi-journal-check", label: "Журнал проходов", employeeLabel: "История проходов" },
+    { page: "attendance", href: "attendance.html", icon: "bi-journal-check", label: "Журнал проходов",  },
     { page: "people", href: "people.html", icon: "bi-people-fill", label: "База людей" },
     { page: "schedule", href: "schedule.html", icon: "bi-calendar-week-fill", label: "Расписание" },
     { page: "analytics", href: "analytics.html", icon: "bi-graph-up-arrow", label: "Аналитика" },
     { page: "reports", href: "reports.html", icon: "bi-file-earmark-bar-graph-fill", label: "Отчёты" },
     { page: "notifications", href: "notifications.html", icon: "bi-bell-fill", label: "Уведомления" },
     { page: "profile", href: "profile.html", icon: "bi-person-badge-fill", label: "Мой профиль" },
-    { page: "roles", href: "roles.html", icon: "bi-shield-lock-fill", label: "Роли и права" },
   ];
 
   const PAGE_TITLES = {
@@ -33,7 +32,6 @@
     reports: "Отчёты",
     notifications: "Уведомления",
     profile: "Мой профиль и пароль",
-    roles: "Управление ролями и разрешениями",
     settings: "Консоль администратора (Control Plane)",
   };
 
