@@ -1118,6 +1118,7 @@ def create_app(
             self._lock = threading.Lock()
             self._running = False
             self._thread: Optional[threading.Thread] = None
+            self._capture: Any = None
             self._latest_jpeg: Optional[bytes] = None
             self._latest_ts: float = 0.0
             self._frame_seq: int = 0
@@ -1279,9 +1280,17 @@ def create_app(
                     "message": f"Камера «{lbl}» не запущена. Включите её в Cerberus.exe — видеопоток появится здесь автоматически.",
                 }
 
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-            cap.set(cv2.CAP_PROP_FPS, 30)
+            camera_count = max(1, len(database.list_cameras()))
+            target_w, target_h = (1280, 720) if camera_count <= 4 else ((960, 540) if camera_count <= 12 else (640, 360))
+            target_fps = 10 if camera_count <= 4 else (6 if camera_count <= 12 else 4)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, target_w)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, target_h)
+            cap.set(cv2.CAP_PROP_FPS, target_fps)
+            if hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
+                try:
+                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                except Exception:
+                    pass
             actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
             actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
 
@@ -1336,8 +1345,14 @@ def create_app(
                 self._running = False
                 t = self._thread
                 self._thread = None
+                cap = self._capture
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
             if t is not None and t.is_alive():
-                t.join(timeout=1.5)
+                t.join(timeout=3.0)
 
     _camera_bridges: Dict[str, _ServerCameraBridge] = {}
     _camera_bridges_lock = threading.Lock()
