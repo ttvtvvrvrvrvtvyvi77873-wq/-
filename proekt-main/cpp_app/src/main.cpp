@@ -2069,6 +2069,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         st->pending_accounts = pending;
     } else if (ev == "cameras_list") {
         st->cameras.clear();
+        std::unordered_map<int, bool> known_ids;
         for (const auto& obj : json_get_object_array(json_line, "items")) {
             CameraItem c;
             c.id = json_get_int(obj, "id");
@@ -2076,8 +2077,17 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             c.zone = json_get_string(obj, "zone", "Главный вход");
             c.source = json_get_string(obj, "source", "0");
             c.active = json_get_bool(obj, "active", true);
+            c.running = json_get_bool(obj, "running", false);
+            known_ids[c.id] = true;
+            if (c.running) st->running_camera_ids[c.id] = true;
+            else st->running_camera_ids.erase(c.id);
             st->cameras.push_back(std::move(c));
         }
+        for (auto it = st->live_camera_frames.begin(); it != st->live_camera_frames.end();) {
+            if (known_ids.find(it->first) == known_ids.end()) it = st->live_camera_frames.erase(it);
+            else ++it;
+        }
+        st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "audit_list") {
         st->audit.clear();
         for (const auto& obj : json_get_object_array(json_line, "items")) {
@@ -2122,6 +2132,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids.erase(camera_id);
         st->live_camera_frames.erase(camera_id);
+        for (auto& cam : st->cameras) if (cam.id == camera_id) cam.running = false;
         st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_stopped") {
         st->camera_running = false;
@@ -2131,6 +2142,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
     } else if (ev == "camera_error") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids.erase(camera_id);
+        for (auto& cam : st->cameras) if (cam.id == camera_id) cam.running = false;
         st->camera_running = !st->running_camera_ids.empty();
         show_toast(st, json_get_string(json_line, "message", "Ошибка камеры"), "error");
     } else if (ev == "frame") {
