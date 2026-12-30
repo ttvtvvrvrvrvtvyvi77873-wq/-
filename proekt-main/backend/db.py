@@ -442,8 +442,12 @@ class Database:
             # администратором как обычные пользовательские коды ролей.
             legacy_roles = ("manager", "security", "employee", "staff")
             placeholders = ",".join("?" for _ in legacy_roles)
+            # Preserve the legacy local administrator account during upgrade.
+            # Its old role is removed like every other role, but the account is not
+            # blocked: Control Plane remains the only place where it is managed.
             conn.execute(
-                f"UPDATE users SET role='', account_status='blocked' WHERE role IN ({placeholders})",
+                "UPDATE users SET role='', account_status=CASE WHEN role='manager' THEN 'approved' ELSE 'blocked' END "
+                f"WHERE role IN ({placeholders})",
                 legacy_roles,
             )
             conn.execute(
