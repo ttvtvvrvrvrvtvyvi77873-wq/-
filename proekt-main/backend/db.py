@@ -506,23 +506,44 @@ class Database:
         linked_person_name: str = "",
         requested_permissions: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
-        """Создаёт pending-заявку. Запрошенные права являются пожеланием, не grant."""
+        """Creates a pending request; a declined request may be submitted again."""
+        clean_email = email.strip().lower()
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
         requested = list(dict.fromkeys(str(x).strip() for x in (requested_permissions or []) if str(x).strip()))
+        now = _utc_iso()
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO users
-                (first_name, last_name, email, phone, role, account_status, requested_role,
-                 requested_role_label, requested_permissions_json, linked_person_name, password_hash, created_at)
-                VALUES (?, ?, ?, ?, '', 'pending', '', ?, ?, ?, ?, ?)
-                """,
-                (first_name.strip(), last_name.strip(), email.strip().lower(), phone.strip(),
-                 str(requested_role or "").strip()[:80],
-                 json.dumps(requested, ensure_ascii=False), linked, hash_password(password), _utc_iso()),
-            )
-            row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+            existing = conn.execute("SELECT id, account_status FROM users WHERE email = ?", (clean_email,)).fetchone()
+            if existing is not None and str(existing["account_status"]).lower() != "declined":
+                raise ValueError("Аккаунт с таким email уже существует или ожидает решения администратора.")
+            if existing is not None:
+                uid = int(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE users SET first_name=?, last_name=?, phone=?, role='', account_status='pending',
+                        requested_role='', requested_role_label=?, requested_permissions_json=?,
+                        linked_person_name=?, password_hash=?, created_at=?
+                    WHERE id=?
+                    """,
+                    (first_name.strip(), last_name.strip(), phone.strip(), str(requested_role or "").strip()[:80],
+                     json.dumps(requested, ensure_ascii=False), linked, hash_password(password), now, uid),
+                )
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO users
+                    (first_name, last_name, email, phone, role, account_status, requested_role,
+                     requested_role_label, requested_permissions_json, linked_person_name, password_hash, created_at)
+                    VALUES (?, ?, ?, ?, '', 'pending', '', ?, ?, ?, ?, ?)
+                    """,
+                    (first_name.strip(), last_name.strip(), clean_email, phone.strip(),
+                     str(requested_role or "").strip()[:80], json.dumps(requested, ensure_ascii=False),
+                     linked, hash_password(password), now),
+                )
+                uid = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
             return self._user_public(row)
+
 
     def approve_user(
         self,
@@ -549,6 +570,19 @@ class Database:
                 "DELETE FROM sessions WHERE user_id = ? AND revoked_reason != ''",
                 (int(user_id),),
             )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+            return self._user_public(row)
+
+    def decline_user(self, user_id: int) -> Optional[Dict[str, Any]]:
+        """Declines a pending request without permanently reserving the email."""
+        with self._lock, self._connect() as conn:
+            existing = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+            if existing is None:
+                return None
+            if str(existing["account_status"]).lower() != "pending":
+                raise ValueError("Отклонить можно только ожидающую заявку.")
+            conn.execute("UPDATE users SET role='', account_status='declined' WHERE id=?", (int(user_id),))
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
             row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             return self._user_public(row)
 
