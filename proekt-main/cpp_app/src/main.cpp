@@ -2157,6 +2157,11 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = false; cam.connecting = true; }
         st->running_camera_ids.erase(camera_id);
         st->camera_running = !st->running_camera_ids.empty();
+    } else if (ev == "camera_reconnected") {
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids[camera_id] = true;
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = true; cam.connecting = false; }
+        st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_worker_stopped") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids.erase(camera_id);
