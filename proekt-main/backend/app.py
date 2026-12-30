@@ -712,10 +712,17 @@ def create_app(
         last_name = str(payload.get("last_name", "")).strip()
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
-        requested_role = str(payload.get("requested_role", "")).strip().lower()
-        known = {r["name"] for r in database.list_roles()}
-        if requested_role not in known:
-            return jsonify({"error": "Такой роли нет. Выберите роль из списка.", "roles": sorted(known)}), 400
+        requested_role = str(payload.get("requested_role", "")).strip()
+        requested_permissions = payload.get("requested_permissions", [])
+        if not isinstance(requested_permissions, list) or len(requested_permissions) > 64:
+            return jsonify({"error": "Некорректный список запрашиваемых разрешений."}), 400
+        allowed_permissions = {item["code"] for item in database.list_permissions()}
+        requested_permissions = list(dict.fromkeys(str(x).strip() for x in requested_permissions if str(x).strip()))
+        unknown_permissions = sorted(set(requested_permissions) - allowed_permissions)
+        if unknown_permissions:
+            return jsonify({"error": "Неизвестные разрешения в заявке.", "unknown": unknown_permissions}), 400
+        if len(requested_role) > 80:
+            return jsonify({"error": "Название желаемой роли слишком длинное."}), 400
 
         if not first_name:
             return jsonify({"error": "Укажите ваше имя"}), 400
@@ -731,6 +738,7 @@ def create_app(
                 email=email,
                 password=password,
                 requested_role=requested_role,
+                requested_permissions=requested_permissions,
                 phone=str(payload.get("phone", "")),
                 linked_person_name="",
             )
@@ -739,7 +747,7 @@ def create_app(
 
         database.log_admin_action(
             email,
-            f"Заявка на доступ к сайту (желаемая роль: {requested_role}) — ожидает подтверждения в Cerberus.exe",
+            f"Заявка на доступ к сайту (желаемая роль: {requested_role or 'не указана'}) — ожидает подтверждения в Control Plane",
             "bi-person-plus",
             "warning",
         )
@@ -1449,69 +1457,15 @@ def create_app(
         ml_service.health.heartbeat(cam_id)
         return jsonify({"ok": True, "camera_id": cam_id})
 
-    @app.get("/api/roles/public")
-    def api_roles_public():
-        roles = [{"name": r["name"], "label": r["label"]} for r in database.list_roles()]
-        return jsonify({"roles": roles})
-
-    @app.get("/api/permissions")
-    @require_auth(permission="roles:manage")
-    def api_permissions_list():
+    @app.get("/api/permissions/public")
+    def api_permissions_public():
         return jsonify({"permissions": database.list_permissions()})
 
-    @app.get("/api/roles")
-    @require_auth(permission="roles:manage")
-    def api_roles_list():
-        return jsonify({"roles": database.list_roles()})
-
-    @app.post("/api/roles")
-    @require_auth(permission="roles:manage")
-    def api_roles_create():
-        payload = request.get_json(silent=True) or {}
-        try:
-            role = database.upsert_role(
-                name=str(payload.get("name", "")),
-                label=str(payload.get("label", "")),
-                description=str(payload.get("description", "")),
-                landing=str(payload.get("landing", "index.html")),
-                pages=payload.get("pages") or [],
-                permissions=payload.get("permissions") or [],
-                self_scoped=bool(payload.get("self_scoped", False)),
-            )
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-        return jsonify({"role": role}), 201
-
-    @app.put("/api/roles/<string:role_name>")
-    @require_auth(permission="roles:manage")
-    def api_roles_update(role_name: str):
-        payload = request.get_json(silent=True) or {}
-        current = next((r for r in database.list_roles() if r["name"] == role_name), None)
-        if current is None:
-            return jsonify({"error": "Роль не найдена"}), 404
-        try:
-            role = database.upsert_role(
-                name=role_name,
-                label=str(payload.get("label", current["label"])),
-                description=str(payload.get("description", current["description"])),
-                landing=str(payload.get("landing", current["landing"])),
-                pages=payload.get("pages", current["pages"]),
-                permissions=payload.get("permissions", current["permissions"]),
-                self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
-            )
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-        return jsonify({"role": role})
-
-    @app.delete("/api/roles/<string:role_name>")
-    @require_auth(permission="roles:manage")
-    def api_roles_delete(role_name: str):
-        try:
-            if not database.delete_role(role_name):
-                return jsonify({"error": "Роль не найдена"}), 404
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 409
-        return jsonify({"ok": True})
+    @app.route("/api/permissions", methods=["GET"])
+    @app.route("/api/roles", methods=["GET", "POST"])
+    @app.route("/api/roles/<string:role_name>", methods=["PUT", "DELETE"])
+    def api_roles_control_plane_only(role_name: str = ""):
+        return _control_plane_forbidden()
 
     @app.get("/api/reid/map")
     @require_auth(permission="camera:view")
