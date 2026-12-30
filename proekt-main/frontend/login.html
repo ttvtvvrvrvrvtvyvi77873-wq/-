@@ -111,10 +111,15 @@
                 <input type="password" class="form-control form-control-sm" id="reqPassword" placeholder="••••••••" required>
             </div>
             <div class="mb-3">
-                <label for="reqRole" class="form-label small fw-semibold">Запрашиваемая роль</label>
-                <select class="form-select form-select-sm" id="reqRole">
-                    <option value="">Роли ещё не созданы</option>
-                </select>
+                <label for="reqRole" class="form-label small fw-semibold">Желаемое название роли</label>
+                <input type="text" class="form-control form-control-sm" id="reqRole" maxlength="80" placeholder="Например, оператор видеонаблюдения">
+                <div class="form-text">Это пожелание, а не назначенная роль. Окончательное решение принимает администратор в Control Plane.</div>
+            </div>
+            <div class="mb-3">
+                <div class="form-label small fw-semibold">Запрашиваемые разрешения</div>
+                <div id="requestedPermissionGroups" class="border rounded p-2 small">
+                    <span class="text-muted">Загрузка каталога разрешений…</span>
+                </div>
             </div>
             <button type="submit" class="btn btn-success w-100 mb-2 fw-semibold" id="btnReqSubmit">
                 <i class="bi bi-person-plus-fill me-2"></i>Отправить заявку администратору
@@ -139,25 +144,27 @@
             const pendingNotice = document.getElementById("pendingNotice");
             const reqSuccessNotice = document.getElementById("requestSuccessNotice");
             try {
-                const roleRes = await fetch("/api/roles/public");
-                const roleData = await roleRes.json();
-                const sel = document.getElementById("reqRole");
-                if (sel) {
-                    sel.innerHTML = "";
-                    (roleData.roles || []).forEach(function (role) {
-                        const opt = document.createElement("option");
-                        opt.value = role.name;
-                        opt.textContent = role.label || role.name;
-                        sel.appendChild(opt);
-                    });
-                    if (!sel.options.length) {
-                        const opt = document.createElement("option");
-                        opt.value = "";
-                        opt.textContent = "Роли ещё не созданы";
-                        sel.appendChild(opt);
-                    }
-                }
-            } catch (_) {}
+                const permissionRes = await fetch("/api/permissions/public");
+                const permissionData = await permissionRes.json();
+                const host = document.getElementById("requestedPermissionGroups");
+                const permissions = permissionData.permissions || [];
+                const groups = {};
+                permissions.forEach(function (item) {
+                    const group = String(item.code || "").split(":")[0] || "other";
+                    (groups[group] ||= []).push(item);
+                });
+                host.innerHTML = Object.entries(groups).map(function (entry) {
+                    return '<div class="mb-2"><div class="fw-semibold text-capitalize">' + entry[0] +
+                        '</div>' + entry[1].map(function (item) {
+                            const safeCode = String(item.code).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+                            const safeLabel = String(item.label || item.code).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+                            return '<label class="form-check"><input class="form-check-input requested-permission" type="checkbox" value="' +
+                                safeCode + '"><span class="form-check-label">' + safeLabel + '</span></label>';
+                        }).join("") + '</div>';
+                }).join("") || '<span class="text-muted">Каталог пока пуст.</span>';
+            } catch (_) {
+                document.getElementById("requestedPermissionGroups").textContent = "Не удалось загрузить каталог разрешений.";
+            }
 
             function showBlockedBanner(customMsg) {
                 if (pendingNotice) pendingNotice.classList.add("d-none");
@@ -277,13 +284,14 @@
                         last_name: document.getElementById("reqLast").value.trim(),
                         email: document.getElementById("reqEmail").value.trim(),
                         password: document.getElementById("reqPassword").value,
-                        requested_role: document.getElementById("reqRole").value,
+                        requested_role: document.getElementById("reqRole").value.trim(),
+                        requested_permissions: Array.from(document.querySelectorAll(".requested-permission:checked")).map(function (item) { return item.value; }),
                     });
                     if (blockedNotice) blockedNotice.classList.add("d-none");
                     if (pendingNotice) pendingNotice.classList.add("d-none");
                     if (reqSuccessNotice) reqSuccessNotice.classList.remove("d-none");
                     reqForm.reset();
-                    API.notify("Заявка отправлена в Cerberus.exe!", "success");
+                    API.notify("Заявка отправлена администратору Control Plane!", "success");
                     switchMode("login");
                 } catch (err) {
                     API.notify(err.message || "Ошибка отправки заявки", "danger");
