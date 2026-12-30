@@ -752,8 +752,6 @@ class Database:
         linked = (row["linked_person_name"] or "").strip() or full_name
         dynamic = self.permissions_for_role(role)
         pages = self.pages_for_role(role)
-        if "roles:manage" in dynamic and "roles" not in pages:
-            pages.append("roles")
         return {
             "id": row["id"],
             "first_name": row["first_name"],
