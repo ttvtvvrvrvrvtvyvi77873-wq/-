@@ -88,6 +88,30 @@ def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) 
 
 
 
+
+def test_legacy_camera_schema_migrates_individual_settings_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "legacy-camera-schema.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE cameras (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+            "zone TEXT NOT NULL DEFAULT 'Главный вход', source TEXT NOT NULL DEFAULT '0', "
+            "active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO cameras (name, zone, source, active, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("Legacy camera", "Entry", "0", 1, "2026-01-01T00:00:00+00:00"),
+        )
+
+    db = Database(db_path)
+    camera = db.list_cameras()[0]
+    assert camera["name"] == "Legacy camera"
+    assert camera["threshold_pct"] == 68
+    assert camera["fps"] == 10
+    assert camera["resolution"] == "1280x720"
+
+
 def test_camera_registry_has_no_fixed_count_and_persists_individual_settings(tmp_path: Path) -> None:
     db_path = tmp_path / "camera-settings.db"
     db = Database(db_path)
