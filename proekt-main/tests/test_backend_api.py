@@ -123,6 +123,11 @@ def test_presence_tracker_deduplicates_same_person_across_camera_workers() -> No
     assert tracker.should_record("person:42", now_ts=100.0) is True
     assert tracker.should_record("person:42", now_ts=101.0) is False
     assert tracker.should_record("person:42", now_ts=113.0) is True
+    # Unknown/spoof cooldowns are scoped per camera so unrelated visitors
+    # seen by another camera are not suppressed.
+    assert tracker.should_record("__unknown__:1", is_unknown=True, now_ts=200.0) is True
+    assert tracker.should_record("__unknown__:2", is_unknown=True, now_ts=201.0) is True
+    assert tracker.should_record("__unknown__:1", is_unknown=True, now_ts=202.0) is False
 
 
 def test_unassigned_local_control_plane_account_cannot_login_to_data_plane(tmp_path: Path) -> None:
