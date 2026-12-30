@@ -52,6 +52,7 @@ from modules.database import (
     list_local_backups,
     test_cloud_connection as check_cloud_connection,
 )
+from modules.database.schedules import infer_base_category
 from modules.monitoring import collect_system_health
 from modules.recognition import PresenceTracker
 from modules.secrets_vault import SecretsVault
@@ -1349,3 +1350,11 @@ def test_public_access_request_cannot_choose_another_person_attendance_identity(
     assert response.status_code == 201
     user = next(u for u in db.list_users() if u["email"] == "new-employee@example.test")
     assert user["linked_person_name"] == "Новый Сотрудник"
+
+def test_group_schedule_category_supports_english_names_and_exact_post_token():
+    assert infer_base_category("Security") == "Охранник"
+    assert infer_base_category("Manager") == "Начальник"
+    assert infer_base_category("Staff") == "Персонал"
+    assert infer_base_category("Employee") == "Сотрудники"
+    assert infer_base_category("Пост охраны") == "Охранник"
+    assert infer_base_category("Постоянный персонал") == "Персонал"
