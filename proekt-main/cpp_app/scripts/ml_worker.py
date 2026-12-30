@@ -453,7 +453,7 @@ class DesktopStore:
                         self.shared_db.add_notification(
                             "warning",
                             "Неизвестное лицо на камере",
-                            f"Зафиксирован неизвестный посетитель ({camera_id}, {t_now}).",
+                            f"Зафиксирован неизвестный посетитель ({camera_label or camera_id}, {t_now}).",
                         )
                     except Exception:
                         pass
