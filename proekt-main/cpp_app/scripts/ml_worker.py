@@ -979,6 +979,7 @@ class CameraEngine:
                 if not ok or frame is None:
                     read_failures += 1
                     if read_failures >= 10 and self.running:
+                        emit({"event": "camera_reconnecting", "camera_id": self.camera_id, "attempt": read_failures // 10})
                         with self.capture_lock:
                             if not self.running:
                                 break
