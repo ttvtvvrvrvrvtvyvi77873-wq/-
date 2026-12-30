@@ -1126,6 +1126,7 @@ def create_app(
         def __init__(self) -> None:
             self._lock = threading.Lock()
             self._running = False
+            self._stop_requested = threading.Event()
             self._thread: Optional[threading.Thread] = None
             self._capture: Any = None
             self._latest_jpeg: Optional[bytes] = None
@@ -1175,7 +1176,8 @@ def create_app(
                     "configured_cameras": configured,
                 }
             with self._lock:
-                srv_active = self._running
+                thread_active = self._thread is not None and self._thread.is_alive()
+                srv_active = self._running or thread_active
                 has_jpeg = self._latest_jpeg is not None and (time.time() - self._latest_ts < 5.0)
                 lbl = self._camera_label or "Серверная камера"
                 err = self._last_error
@@ -1310,6 +1312,7 @@ def create_app(
             actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
 
             with self._lock:
+                self._stop_requested.clear()
                 self._running = True
                 self._camera_source = src
                 self._camera_label = lbl
@@ -1321,7 +1324,7 @@ def create_app(
                 try:
                     while True:
                         with self._lock:
-                            if not self._running:
+                            if not self._running or self._stop_requested.is_set():
                                 break
                         # Если админ запустил камеру в Cerberus.exe — уступаем устройство ему
                         if self.read_desktop_meta(requested_id) is not None:
@@ -1330,6 +1333,8 @@ def create_app(
                             if not self._running:
                                 break
                             ok, frame = cap.read()
+                        if self._stop_requested.is_set():
+                            break
                         if not ok or frame is None:
                             time.sleep(0.03)
                             continue
@@ -1371,13 +1376,21 @@ def create_app(
             # The capture loop holds this lock only while calling cap.read().
             # Bound the wait and never start a replacement session while the
             # previous thread may still own the old capture.
+            self._stop_requested.set()
             acquired = self._lock.acquire(timeout=1.0)
             if not acquired:
-                self._running = False
+                # Do not publish an idle state while the worker still owns the
+                # capture lock. The event asks it to exit as soon as read() returns.
                 t = self._thread
                 if t is not None and t.is_alive() and t is not threading.current_thread():
                     t.join(timeout=5.0)
-                return t is None or not t.is_alive()
+                stopped = t is None or not t.is_alive()
+                if stopped:
+                    with self._lock:
+                        if self._thread is t:
+                            self._thread = None
+                            self._running = False
+                return stopped
             try:
                 self._running = False
                 t = self._thread
@@ -1482,8 +1495,15 @@ def create_app(
         if cam_id is None:
             return jsonify({"error": "Камера не найдена."}), 404
         bridge = _camera_bridge_for(cam_id)
-        bridge.stop()
-        return jsonify({"ok": True, "state": bridge.get_state(cam_id)})
+        stopped = bridge.stop()
+        state = bridge.get_state(cam_id)
+        if not stopped:
+            return jsonify({
+                "ok": False,
+                "state": state,
+                "message": "Камера ещё завершает чтение. Повторите остановку позже.",
+            }), 409
+        return jsonify({"ok": True, "state": state})
 
     @app.post("/api/camera/server-snap")
     @require_auth(permission="camera:recognize")
