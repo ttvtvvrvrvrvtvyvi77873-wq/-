@@ -1402,7 +1402,15 @@ class Database:
                 f"SELECT * FROM attendance {where_sql} ORDER BY event_date DESC, check_in DESC LIMIT ?",
                 params,
             ).fetchall()
-            return [self._attendance_dict(r) for r in rows]
+            camera_labels = {
+                str(camera["id"]): str(camera["name"])
+                for camera in conn.execute("SELECT id, name FROM cameras").fetchall()
+            }
+            result = [self._attendance_dict(row) for row in rows]
+            for item in result:
+                camera_id = str(item.get("camera_id", ""))
+                item["camera_label"] = camera_labels.get(camera_id, camera_id)
+            return result
 
     def get_personal_attendance_summary(
         self,
