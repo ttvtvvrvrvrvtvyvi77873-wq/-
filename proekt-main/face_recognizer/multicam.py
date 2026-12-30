@@ -37,6 +37,7 @@ class CameraConfig:
     location: str  # Например: "вход", "коридор", "офис_101"
     resolution: Tuple[int, int] = (640, 480)
     fps: int = 30
+    threshold_pct: int = 68
     is_active: bool = True
     last_heartbeat: datetime = field(default_factory=_utc_now)
     priority: int = 1  # Чем меньше число (1 = главная), тем выше приоритет в зоне
@@ -49,6 +50,7 @@ class CameraConfig:
             "location": self.location,
             "resolution": list(self.resolution),
             "fps": self.fps,
+            "threshold_pct": self.threshold_pct,
             "is_active": self.is_active,
             "last_heartbeat": self.last_heartbeat.isoformat(),
             "priority": self.priority,
