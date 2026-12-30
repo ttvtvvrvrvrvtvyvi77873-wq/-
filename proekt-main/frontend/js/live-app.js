@@ -462,6 +462,7 @@
     let lastBlobUrl = "";
     let lastFrameEtag = "";
     let currentCameraLabel = "";
+    let currentCameraId = "0";
     let fpsCounterFrames = 0;
     let fpsCounterStart = performance.now();
     let currentFps = 0;
@@ -723,7 +724,7 @@
       frameBusy = true;
       let nextDelay = 30;
       try {
-        const res = await API.fetchCameraLiveFrameBlob(lastFrameEtag);
+        const res = await API.fetchCameraLiveFrameBlob(lastFrameEtag, currentCameraId);
         if (res && res.unchanged) {
           nextDelay = 28;
         } else if (res && res.blob && res.blob.size > 0 && streamImg) {
@@ -802,7 +803,7 @@
       if (loopTimer) clearInterval(loopTimer);
       loopTimer = setInterval(async () => {
         try {
-          const [st, logData] = await Promise.all([API.getCameraLiveState(), API.getCameraLog()]);
+          const [st, logData] = await Promise.all([API.getCameraLiveState(currentCameraId), API.getCameraLog()]);
           renderCameraLog((logData && logData.events) || []);
           if (!st || !st.active) {
             stopCamera(false);
@@ -819,7 +820,7 @@
         inFlight = true;
         try {
           const camId = camIdSelect ? camIdSelect.value : "";
-          const card = await API.snapServerCamera(camId, Boolean(manual));
+          const card = await API.snapServerCamera(currentCameraId || camId, Boolean(manual));
           const desktopNote = card.synced_to_desktop ? " · фото отправлено в Cerberus.exe" : "";
           if (card.matched) {
             setText("lastEvent", card.name + " (" + Math.round((card.confidence || 0) * 100) + "%)");
@@ -892,7 +893,11 @@
 
     async function startCamera() {
       userStoppedManually = false;
-      const selectedCamId = camIdSelect ? camIdSelect.value : "";
+      const selectedCamId = camIdSelect ? camIdSelect.value : "0";
+      if (streamMode === "server_opencv" && currentCameraId !== selectedCamId) {
+        API.stopServerCamera(currentCameraId).catch(() => {});
+      }
+      currentCameraId = selectedCamId;
 
       // Шаг 1: Всегда сначала подключаемся к синхронизированному потоку Cerberus.exe / серверному OpenCV
       // (работает на любых устройствах по HTTP в Wi-Fi без ошибок getUserMedia и без конфликта с Cerberus.exe!)
@@ -988,13 +993,13 @@
       }
       setText("faceCount", 0);
       if (prevMode === "server_opencv") {
-        API.stopServerCamera().catch(() => {});
+        API.stopServerCamera(currentCameraId).catch(() => {});
       }
     }
 
     async function syncLiveBridgeState() {
       try {
-        const st = await API.getCameraLiveState();
+        const st = await API.getCameraLiveState(camIdSelect ? camIdSelect.value : "0");
         if (!st) return;
         applyLiveStateMetrics(st);
         if (st.active && streamMode === "idle" && !userStoppedManually) {
