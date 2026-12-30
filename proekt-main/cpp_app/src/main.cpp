@@ -1548,12 +1548,13 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
         if (ry + row_h >= list_top && ry <= list_top + list_h) {
             const bool is_pending = (u.account_status == "pending");
             const bool is_blocked = (u.account_status == "blocked");
+            const bool is_declined = (u.account_status == "declined");
             const Gdiplus::RectF row{shell.X + 20, ry, shell.Width - 40, static_cast<float>(row_h)};
             fill_round_rect(g, row, 14.0f, gp_color(is_pending ? st->pal.card_selected : st->pal.window_bg));
             stroke_round_rect(g, row, 14.0f, gp_color(is_pending ? st->pal.warning : st->pal.border), is_pending ? 1.5f : 1.0f);
 
-            const std::wstring status_txt = is_pending ? L"ОЖИДАЕТ" : (is_blocked ? L"БЛОК" : L"АКТИВЕН");
-            const RgbColor status_col = is_pending ? st->pal.warning : (is_blocked ? st->pal.danger : st->pal.tag_green);
+            const std::wstring status_txt = is_pending ? L"ОЖИДАЕТ" : (is_declined ? L"ОТКЛОНЕНА" : (is_blocked ? L"БЛОК" : L"АКТИВЕН"));
+            const RgbColor status_col = (is_pending || is_declined) ? st->pal.warning : (is_blocked ? st->pal.danger : st->pal.tag_green);
             draw_text(g, utf8_to_wide(u.name + "  (" + u.email + ")"), {row.X + 16, row.Y + 10, row.Width - 130, 22}, 14.5f, gp_color(st->pal.text_primary), true);
             draw_text(g, status_txt, {row.X + row.Width - 110, row.Y + 10, 94, 20}, 11.5f, gp_color(status_col), true, Gdiplus::StringAlignmentFar);
 
@@ -1572,7 +1573,10 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
             // Роль выбирается администратором из динамического каталога Control Plane.
             const float by = row.Y + 68;
             draw_button(g, st, {row.X + row.Width - 238, by, 112, 28}, L"Назначить роль", "assign_role", u.id, false, true);
-            draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
+            if (is_pending)
+                draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Откл.", "decline_account", u.id, false, true);
+            else
+                draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
             draw_button(g, st, {row.X + row.Width - 58, by, 54, 28}, L"Удал.", "delete_account", u.id, false, true);
         }
         ry += row_h + 8;
@@ -2237,6 +2241,8 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
         if (prompt_form_dialog(st->hwnd, d))
             st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) +
                 ",\"role\":\"" + json_escape(wide_to_utf8(d.val1)) + "\"}");
+    } else if (action == "decline_account") {
+        st->bridge->send_command("{\"cmd\":\"decline_account\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "block_account") {
         st->bridge->send_command("{\"cmd\":\"block_account\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "delete_account") {
