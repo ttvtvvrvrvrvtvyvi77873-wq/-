@@ -411,7 +411,6 @@ class Database:
             "camera:recognize": "Распознавание с камеры",
             "notifications:read": "Уведомления",
             "profile:self": "Свой профиль",
-            "roles:manage": "Создание ролей и функций",
         }
         for code, label in catalog.items():
             conn.execute(
@@ -421,6 +420,26 @@ class Database:
 
         # Роли намеренно не создаются автоматически. Их создаёт администратор
         # исключительно в Control Plane; Data Plane не получает bootstrap-роль.
+
+        # Удаляем прежние системные роли и административное RBAC-разрешение.
+        # Пользователи, назначенные на legacy-роли, переводятся в blocked и
+        # требуют повторного решения администратора в Control Plane.
+        legacy_roles = ("manager", "security", "employee", "staff")
+        placeholders = ",".join("?" for _ in legacy_roles)
+        conn.execute(
+            f"UPDATE users SET role='', account_status='blocked' WHERE role IN ({placeholders})",
+            legacy_roles,
+        )
+        conn.execute(
+            f"DELETE FROM role_permissions WHERE role_name IN ({placeholders})",
+            legacy_roles,
+        )
+        conn.execute(
+            f"DELETE FROM roles WHERE name IN ({placeholders})",
+            legacy_roles,
+        )
+        conn.execute("DELETE FROM role_permissions WHERE permission_code = 'roles:manage'")
+        conn.execute("DELETE FROM permissions WHERE code = 'roles:manage'")
 
     def has_any_user(self) -> bool:
         with self._lock, self._connect() as conn:
