@@ -163,6 +163,7 @@ struct CameraItem {
     std::string source;
     bool active = true;
     bool running = false;
+    bool connecting = false;
     int threshold_pct = 68;
     int fps = 10;
     std::string resolution = "1280x720";
@@ -1262,7 +1263,7 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
             if (frame_it != st->live_camera_frames.end() && !frame_it->second.empty()) {
                 draw_bmp_in_rect(g, frame_it->second, tile, 9.0f);
             } else {
-                const std::wstring state = cam.running ? L"ОЖИДАНИЕ КАДРА" : L"ОТКЛЮЧЕНА";
+                const std::wstring state = cam.connecting ? L"ПОДКЛЮЧЕНИЕ" : (cam.running ? L"ОЖИДАНИЕ КАДРА" : L"ОТКЛЮЧЕНА");
                 draw_text(g, state, {tile.X + 5, tile.Y + tile.Height * 0.42f, tile.Width - 10, 20},
                           10.0f, gp_color(st->pal.text_muted), true, Gdiplus::StringAlignmentCenter);
             }
@@ -1667,7 +1668,7 @@ void render_page_cameras(Gdiplus::Graphics& g, AppState* st, float x, float y, f
 
             draw_text(g, utf8_to_wide(cam.name), {row.X + 18, row.Y + 12, row.Width - 285, 22}, 15.0f, gp_color(st->pal.text_primary), true);
             const std::wstring info = L"Зона: " + utf8_to_wide(cam.zone) + L"   ·   Источник: " + utf8_to_wide(cam.source) +
-                                      (cam.running ? L"   ·   ПОДКЛЮЧЕНА" : L"   ·   ОТКЛЮЧЕНА");
+                                      (cam.connecting ? L"   ·   ПОДКЛЮЧАЕТСЯ" : (cam.running ? L"   ·   ПОДКЛЮЧЕНА" : L"   ·   ОТКЛЮЧЕНА"));
             draw_text(g, info, {row.X + 18, row.Y + 38, row.Width - 285, 18}, 12.0f, gp_color(cam.running ? st->pal.tag_green : st->pal.tag_blue));
 
             draw_button(g, st, {row.X + row.Width - 340, row.Y + 20, 64, 32},
@@ -2094,6 +2095,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             c.source = json_get_string(obj, "source", "0");
             c.active = json_get_bool(obj, "active", true);
             c.running = json_get_bool(obj, "running", false);
+            c.connecting = json_get_bool(obj, "connecting", false);
             c.threshold_pct = json_get_int(obj, "threshold_pct", 68);
             c.fps = json_get_int(obj, "fps", 10);
             c.resolution = json_get_string(obj, "resolution", "1280x720");
@@ -2145,21 +2147,26 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
     } else if (ev == "camera_started") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids[camera_id] = true;
-        for (auto& cam : st->cameras) if (cam.id == camera_id) cam.running = true;
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = true; cam.connecting = false; }
         st->camera_running = !st->running_camera_ids.empty();
         if (st->running_camera_ids.size() == 1) {
             show_toast(st, json_get_string(json_line, "camera_label", "Камера") + " подключена", "success");
         }
+    } else if (ev == "camera_reconnecting") {
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = false; cam.connecting = true; }
+        st->running_camera_ids.erase(camera_id);
+        st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_worker_stopped") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids.erase(camera_id);
         st->live_camera_frames.erase(camera_id);
-        for (auto& cam : st->cameras) if (cam.id == camera_id) cam.running = false;
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = false; cam.connecting = false; }
         st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_stopped") {
         st->camera_running = false;
         st->running_camera_ids.clear();
-        for (auto& cam : st->cameras) cam.running = false;
+        for (auto& cam : st->cameras) { cam.running = false; cam.connecting = false; }
         st->live_camera_frames.clear();
         st->live_bmp.clear();
     } else if (ev == "camera_error") {
