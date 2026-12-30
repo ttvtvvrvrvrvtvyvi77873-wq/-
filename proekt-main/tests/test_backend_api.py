@@ -1138,11 +1138,11 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
         role="org_reader", account_status="approved",
     )
     org_reader_headers = {"Authorization": "Bearer " + db.create_session(org_reader["id"])}
-    all_rows = client.get("/api/attendance", headers=legacy_role_headers)
+    all_rows = client.get("/api/attendance", headers=org_reader_headers)
     assert all_rows.status_code == 200
     assert {row["name"] for row in all_rows.get_json()["items"]} == {"Alice Example", "Bob Example"}
     assert all_rows.get_json()["self_scoped"] is False
-    org_dashboard = client.get("/api/dashboard", headers=legacy_role_headers)
+    org_dashboard = client.get("/api/dashboard", headers=org_reader_headers)
     assert org_dashboard.status_code == 200
     assert org_dashboard.get_json()["mode"] == "organization"
 
