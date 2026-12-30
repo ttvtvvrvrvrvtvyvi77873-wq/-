@@ -739,6 +739,8 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     # Добавляем камеру в общую БД (как делает Cerberus.exe через CameraRegistry)
     camera = db.add_camera("КПП Северный", zone="Северная проходная", source="0")
     camera_id = str(camera["id"])
+    camera2 = db.add_camera("КПП Южный", zone="Южная проходная", source="1")
+    camera2_id = str(camera2["id"])
     db.record_attendance("Анна Смирнова", camera_id="КПП Северный", confidence=0.93, work_start_hour=8, work_start_minute=30)
 
     sec = db.create_user("Олег", "Охранник", "sec_cam@factory.ru", "GuardPass123!", role="security", account_status="approved")
@@ -760,9 +762,22 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     bridge_dir.mkdir(parents=True, exist_ok=True)
     frame_file = bridge_dir / f"live_web_{camera_id}.jpg"
     meta_file = bridge_dir / f"live_web_meta_{camera_id}.json"
+    frame_file2 = bridge_dir / f"live_web_{camera2_id}.jpg"
+    meta_file2 = bridge_dir / f"live_web_meta_{camera2_id}.json"
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+    fake_jpg2 = b"\xff\xd8\xff\xe1\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     try:
         frame_file.write_bytes(fake_jpg)
+        frame_file2.write_bytes(fake_jpg2)
+        meta_file2.write_text(
+            json.dumps({
+                "active": True, "camera_id": int(camera2_id), "source": "desktop_app",
+                "camera_index": 1, "camera_label": "КПП Южный · Южная проходная",
+                "faces": 0, "matched_name": "", "matched_action": "",
+                "confidence_pct": 0, "latency_ms": 14, "updated_at": _time.time(),
+            }),
+            encoding="utf-8",
+        )
         meta_file.write_text(
             json.dumps(
                 {
@@ -802,12 +817,19 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
         assert start_res.get_json()["active"] is True
         assert start_res.get_json()["source"] == "desktop_app"
 
+        # Второй поток использует собственные кадр и метаданные, не перезаписывая первый.
+        st2 = client.get(f"/api/camera/live-state?camera_id={camera2_id}", headers=sec_h).get_json()
+        fr2 = client.get(f"/api/camera/live-frame?camera_id={camera2_id}", headers=sec_h)
+        assert st2["camera_label"] == "КПП Южный · Южная проходная"
+        assert fr2.status_code == 200 and fr2.data == fake_jpg2
+        assert fr_res.data == fake_jpg
+
         # /api/camera/log подтягивает распознавания из общей БД Cerberus.exe
         log_res = client.get("/api/camera/log", headers=sec_h)
         assert log_res.status_code == 200
         assert any(ev["name"] == "Анна Смирнова" for ev in log_res.get_json()["events"])
     finally:
-        for p in (frame_file, meta_file):
+        for p in (frame_file, meta_file, frame_file2, meta_file2):
             try:
                 p.unlink(missing_ok=True)
             except Exception:
