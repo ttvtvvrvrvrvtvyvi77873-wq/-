@@ -162,6 +162,9 @@ struct CameraItem {
     std::string source;
     bool active = true;
     bool running = false;
+    int threshold_pct = 68;
+    int fps = 10;
+    std::string resolution = "1280x720";
 };
 
 struct AuditItem {
@@ -1657,9 +1660,10 @@ void render_page_cameras(Gdiplus::Graphics& g, AppState* st, float x, float y, f
                                       (cam.running ? L"   ·   ПОДКЛЮЧЕНА" : L"   ·   ОТКЛЮЧЕНА");
             draw_text(g, info, {row.X + 18, row.Y + 38, row.Width - 285, 18}, 12.0f, gp_color(cam.running ? st->pal.tag_green : st->pal.tag_blue));
 
-            draw_button(g, st, {row.X + row.Width - 270, row.Y + 20, 76, 32},
+            draw_button(g, st, {row.X + row.Width - 340, row.Y + 20, 64, 32},
                         is_selected_cam ? L"Выбрана" : L"Выбрать", "select_camera_item", cam.id, is_selected_cam);
-            draw_button(g, st, {row.X + row.Width - 184, row.Y + 20, 92, 32},
+            draw_button(g, st, {row.X + row.Width - 266, row.Y + 20, 70, 32}, L"Настройки", "camera_settings", cam.id);
+            draw_button(g, st, {row.X + row.Width - 186, row.Y + 20, 92, 32},
                         cam.running ? L"Отключить" : L"Подключить",
                         cam.running ? "disconnect_camera" : "connect_camera", cam.id, false, cam.running);
             draw_button(g, st, {row.X + row.Width - 82, row.Y + 20, 66, 32}, L"Удалить", "delete_camera", cam.id, false, true);
@@ -2078,6 +2082,9 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             c.source = json_get_string(obj, "source", "0");
             c.active = json_get_bool(obj, "active", true);
             c.running = json_get_bool(obj, "running", false);
+            c.threshold_pct = json_get_int(obj, "threshold_pct", 68);
+            c.fps = json_get_int(obj, "fps", 10);
+            c.resolution = json_get_string(obj, "resolution", "1280x720");
             known_ids[c.id] = true;
             if (c.running) st->running_camera_ids[c.id] = true;
             else st->running_camera_ids.erase(c.id);
@@ -2335,6 +2342,37 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
                 "{\"cmd\":\"add_camera\",\"name\":\"" + json_escape(wide_to_utf8(d.val1)) +
                 "\",\"zone\":\"" + json_escape(wide_to_utf8(d.val2)) +
                 "\",\"source\":\"" + json_escape(wide_to_utf8(d.val3.empty() ? L"0" : d.val3)) + "\"}");
+        }
+    } else if (action == "camera_settings") {
+        for (const auto& cam : st->cameras) {
+            if (cam.id != payload) continue;
+            FormDialogData d;
+            d.title = L"Индивидуальные настройки камеры";
+            d.subtitle = utf8_to_wide(cam.name + " · " + cam.zone);
+            d.label1 = L"Порог совпадения (45–96):";
+            d.label2 = L"Частота кадров (1–15 FPS):";
+            d.label3 = L"Разрешение (1280x720 / 960x540 / 640x360):";
+            d.val1 = std::to_wstring(cam.threshold_pct);
+            d.val2 = std::to_wstring(cam.fps);
+            d.val3 = utf8_to_wide(cam.resolution);
+            d.ok_text = L"Сохранить";
+            d.dpi_scale = st->dpi_scale;
+            d.pal = st->pal;
+            if (prompt_form_dialog(st->hwnd, d)) {
+                try {
+                    const int threshold = std::clamp(std::stoi(d.val1), 45, 96);
+                    const int fps = std::clamp(std::stoi(d.val2), 1, 15);
+                    const std::string resolution = wide_to_utf8(d.val3);
+                    st->bridge->send_command(
+                        "{\\"cmd\\":\\"update_camera_settings\\",\\"id\\":" + std::to_string(cam.id) +
+                        ",\\"threshold_pct\\":" + std::to_string(threshold) +
+                        ",\\"fps\\":" + std::to_string(fps) +
+                        ",\\"resolution\\":\\"" + json_escape(resolution) + "\\"}");
+                } catch (...) {
+                    show_toast(st, "Некорректные настройки камеры", "error");
+                }
+            }
+            break;
         }
     } else if (action == "connect_camera") {
         st->bridge->send_command("{\"cmd\":\"connect_camera\",\"id\":" + std::to_string(payload) + "}");
