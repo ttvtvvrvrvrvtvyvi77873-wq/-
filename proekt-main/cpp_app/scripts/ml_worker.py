@@ -923,21 +923,27 @@ class CameraEngine:
         cv2_mod = _rec_det.cv2
         is_local_index = isinstance(self.camera_source, int) or str(self.camera_source).strip().isdigit()
         backend = cv2_mod.CAP_DSHOW if os.name == "nt" and is_local_index else cv2_mod.CAP_ANY
-        cap = cv2_mod.VideoCapture(self.camera_source, backend)
-        if not cap.isOpened():
-            cap.release()
-            for attempt in range(1, 6):
-                if not self.running:
-                    return
-                emit({"event": "camera_reconnecting", "camera_id": self.camera_id, "attempt": attempt})
-                time.sleep(min(2.0, 0.4 * attempt))
-                cap = cv2_mod.VideoCapture(self.camera_source, backend)
-                if cap.isOpened():
-                    break
+        cap = None
+        attempt = 0
+        # Keep retrying while this camera worker is enabled. A camera that is
+        # powered on later must recover without requiring an operator restart.
+        while self.running:
+            cap = cv2_mod.VideoCapture(self.camera_source, backend)
+            if cap.isOpened():
+                break
+            try:
                 cap.release()
-        if not cap.isOpened():
-            self.running = False
-            emit({"event": "camera_error", "camera_id": self.camera_id, "message": f"Не удалось открыть источник камеры {self.camera_source!s} после 5 попыток."})
+            except Exception:
+                pass
+            attempt += 1
+            emit({"event": "camera_reconnecting", "camera_id": self.camera_id, "attempt": attempt})
+            time.sleep(min(2.0, 0.4 * attempt))
+        if not self.running or cap is None or not cap.isOpened():
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
             return
 
         with self.capture_lock:
