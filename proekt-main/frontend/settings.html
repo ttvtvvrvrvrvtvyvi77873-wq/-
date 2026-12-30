@@ -112,53 +112,13 @@
     <script src="js/api.js"></script>
     <script src="js/live-app.js"></script>
     <script>
-        (async function () {
-            const API = window.CerberusAPI;
+        (function () {
             const box = document.getElementById("permBox");
             const list = document.getElementById("rolesList");
-            if (!API || !box) return;
-            let perms = [];
-            try {
-                perms = (await API.listPermissions()).permissions || [];
-                const roles = (await API.listRoles()).roles || [];
-                list.textContent = roles.length
-                    ? roles.map(function (r) { return r.label + " (" + r.name + "): " + r.permissions.join(", "); }).join(" | ")
-                    : "Ролей пока нет.";
-            } catch (err) {
-                list.textContent = err.message || "Нет права roles:manage";
-            }
-            perms.forEach(function (perm) {
-                const label = document.createElement("label");
-                label.className = "form-check small me-2";
-                label.innerHTML = '<input class="form-check-input perm" type="checkbox" value="' + perm.code + '"> ' + (perm.label || perm.code);
-                box.appendChild(label);
-            });
-            document.getElementById("roleSave").addEventListener("click", async function () {
-                const selected = Array.from(document.querySelectorAll(".perm:checked")).map(function (el) { return el.value; });
-                const pages = [];
-                if (selected.some(function (c) { return c.indexOf("dashboard") === 0; })) pages.push("dashboard");
-                if (selected.some(function (c) { return c.indexOf("camera") === 0; })) pages.push("camera");
-                if (selected.some(function (c) { return c.indexOf("attendance") === 0; })) pages.push("attendance");
-                if (selected.indexOf("people:read") >= 0) pages.push("people");
-                if (selected.some(function (c) { return c.indexOf("schedule") === 0; })) pages.push("schedule");
-                if (selected.indexOf("analytics:read") >= 0) pages.push("analytics");
-                if (selected.some(function (c) { return c.indexOf("reports") === 0; })) pages.push("reports");
-                if (selected.indexOf("notifications:read") >= 0) pages.push("notifications");
-                pages.push("profile");
-                try {
-                    await API.saveRole({
-                        name: document.getElementById("roleName").value.trim(),
-                        label: document.getElementById("roleLabel").value.trim(),
-                        landing: document.getElementById("roleLanding").value.trim() || "index.html",
-                        pages: pages,
-                        permissions: selected,
-                        self_scoped: document.getElementById("roleSelf").checked
-                    });
-                    location.reload();
-                } catch (err) {
-                    alert(err.message || "Не сохранилось");
-                }
-            });
+            const save = document.getElementById("roleSave");
+            if (box) box.textContent = "Каталог разрешений доступен только в локальном Control Plane.";
+            if (list) list.textContent = "Управление ролями выполняется только в локальном Control Plane.";
+            if (save) save.disabled = true;
         })();
     </script>
 </body>
