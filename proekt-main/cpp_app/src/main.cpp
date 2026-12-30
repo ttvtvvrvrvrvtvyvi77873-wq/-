@@ -147,7 +147,7 @@ struct AccountItem {
     std::string email;
     std::string role;
     std::string role_label;
-    std::string account_status;  // pending | approved | blocked
+    std::string account_status;  // pending | approved | blocked | declined
     std::string requested_role;
     std::string requested_role_label;
     std::vector<std::string> requested_permissions;
