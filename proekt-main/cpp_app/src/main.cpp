@@ -2127,7 +2127,9 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids[camera_id] = true;
         st->camera_running = !st->running_camera_ids.empty();
-        show_toast(st, json_get_string(json_line, "camera_label", "Камера") + " подключена", "success");
+        if (st->running_camera_ids.size() == 1) {
+            show_toast(st, json_get_string(json_line, "camera_label", "Камера") + " подключена", "success");
+        }
     } else if (ev == "camera_worker_stopped") {
         const int camera_id = json_get_int(json_line, "camera_id", 0);
         st->running_camera_ids.erase(camera_id);
