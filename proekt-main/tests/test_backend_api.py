@@ -97,6 +97,10 @@ def test_legacy_manager_account_survives_role_removal_for_control_plane(tmp_path
         "Local", "Administrator", "local-admin@example.test", "LocalAdmin123!",
         role="manager", account_status="approved",
     )
+    db.create_user(
+        "Blocked", "Administrator", "blocked-admin@example.test", "BlockedAdmin123!",
+        role="manager", account_status="blocked",
+    )
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             "DELETE FROM schema_migrations WHERE version = ?",
@@ -107,6 +111,9 @@ def test_legacy_manager_account_survives_role_removal_for_control_plane(tmp_path
     admin = next(user for user in migrated.list_users() if user["email"] == "local-admin@example.test")
     assert admin["role"] == ""
     assert admin["account_status"] == "approved"
+    blocked_admin = next(user for user in migrated.list_users() if user["email"] == "blocked-admin@example.test")
+    assert blocked_admin["role"] == ""
+    assert blocked_admin["account_status"] == "blocked"
     assert all(role["name"] != "manager" for role in migrated.list_roles())
 
 
