@@ -2,11 +2,11 @@
 # Control Plane (Cerberus.exe + ml_worker) + Data Plane (Flask RBAC) + Облачные БД
 opencv-python==4.10.0.84
 numpy==1.26.4
-pillow==10.4.0
-flask==3.0.3
+pillow==13.0.0
+flask==3.1.3
 psutil==6.0.0
-cryptography==43.0.1
-pytest==8.3.3
+cryptography==50.0.0
+pytest==9.0.3
 
 # Облачные БД (раскомментируйте нужный драйвер):
 # ydb==3.18.10               # Yandex Cloud YDB Serverless (Always Free в РФ, 152-ФЗ)
