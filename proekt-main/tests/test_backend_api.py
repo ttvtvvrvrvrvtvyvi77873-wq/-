@@ -53,6 +53,9 @@ from modules.database import (
     test_cloud_connection as check_cloud_connection,
 )
 from modules.database.schedules import infer_base_category
+from modules.monitoring import collect_system_health
+from modules.recognition import PresenceTracker
+from modules.secrets_vault import SecretsVault
 
 
 def test_infer_base_category_handles_post_inflections_without_false_positives() -> None:
@@ -60,11 +63,13 @@ def test_infer_base_category_handles_post_inflections_without_false_positives() 
     assert infer_base_category("Постовой") == "Охранник"
     assert infer_base_category("Постовые") == "Охранник"
     assert infer_base_category("Постового") == "Охранник"
+    assert infer_base_category("Постовая смена") == "Охранник"
+    assert infer_base_category("на постах") == "Охранник"
+    assert infer_base_category("постами") == "Охранник"
     assert infer_base_category("Постоянный персонал") == "Персонал"
     assert infer_base_category("Поставщики") == "Сотрудники"
-from modules.monitoring import collect_system_health
-from modules.recognition import PresenceTracker
-from modules.secrets_vault import SecretsVault
+
+
 
 
 # ---------------------------------------------------------------------------
