@@ -78,14 +78,9 @@ DB_PATH = Path("faces_db.json")
 DATABASE = load_database(DB_PATH)
 
 # Мульти-камерная надстройка и аудит с хэш-цепочкой + HMAC
+# Demo starts with an empty registry; cameras are configured by the Control Plane.
 REGISTRY = CameraRegistry()
-REGISTRY.register_camera(CameraConfig(camera_id="cam-1", location="вход", zone="entrance", priority=1))
-REGISTRY.register_camera(CameraConfig(camera_id="cam-2", location="коридор", zone="hall", priority=1))
-REGISTRY.register_camera(CameraConfig(camera_id="cam-3", location="офис_101", zone="office", priority=1))
-
 SPATIAL = SpatialModel()
-SPATIAL.add_edge("cam-1", "cam-2", avg_travel_sec=20.0, min_travel_sec=3.0)
-SPATIAL.add_edge("cam-2", "cam-3", avg_travel_sec=25.0, min_travel_sec=3.0)
 
 HEALTH = CameraHealthMonitor(REGISTRY, SPATIAL, heartbeat_interval_sec=10.0, offline_timeout_sec=30.0)
 SESSIONS = SessionTracker(REGISTRY, SPATIAL, DeduplicationEngine(window_sec=30.0))

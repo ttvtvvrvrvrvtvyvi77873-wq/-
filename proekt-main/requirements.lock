@@ -1,4 +1,4 @@
-# Deterministic dependency lockfile for face_recognizer v3.0.0 (Python 3.10–3.11)
+# Historical resolved dependency snapshot only; not used by installers. The supported install source is requirements.txt (Cerberus 5.0, Python 3.10–3.11).
 absl-py==2.1.0
 astunparse==1.6.3
 blinker==1.8.2

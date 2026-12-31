@@ -3,7 +3,7 @@
 ====================================================================
 
 Общая база для Control Plane (локальное приложение `Cerberus.exe`) и Data Plane (веб-портал):
-1. `users`         — учётные записи веб-портала с RBAC-ролями (`manager`, `security`, `employee`, `staff`)
+1. `users`         — учётные записи веб-портала с динамическими RBAC-ролями
                      и статусом подтверждения (`pending` -> подтверждается локально в `Cerberus.exe`).
 2. `sessions`      — токены веб-сессий.
 3. `people`        — база сотрудников/посетителей (с флагами присутствия `is_inside`, `last_action`).
@@ -164,9 +164,11 @@ class Database:
                     last_name TEXT NOT NULL,
                     email TEXT NOT NULL UNIQUE,
                     phone TEXT DEFAULT '',
-                    role TEXT NOT NULL DEFAULT 'employee',
-                    account_status TEXT NOT NULL DEFAULT 'approved',
-                    requested_role TEXT NOT NULL DEFAULT 'employee',
+                    role TEXT NOT NULL DEFAULT '',
+                    account_status TEXT NOT NULL DEFAULT 'pending',
+                    requested_role TEXT NOT NULL DEFAULT '',
+                    requested_role_label TEXT NOT NULL DEFAULT '',
+                    requested_permissions_json TEXT NOT NULL DEFAULT '[]',
                     linked_person_name TEXT DEFAULT '',
                     password_hash TEXT NOT NULL,
                     created_at TEXT NOT NULL
@@ -217,7 +219,7 @@ class Database:
                     check_in TEXT NOT NULL,
                     check_out TEXT,
                     status TEXT NOT NULL,
-                    camera_id TEXT DEFAULT 'cam-1',
+                    camera_id TEXT DEFAULT '0',
                     confidence REAL DEFAULT 0.0,
                     emotion TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
@@ -230,6 +232,9 @@ class Database:
                     zone TEXT NOT NULL DEFAULT 'Главный вход',
                     source TEXT NOT NULL DEFAULT '0',
                     active INTEGER NOT NULL DEFAULT 1,
+                    threshold_pct INTEGER NOT NULL DEFAULT 68,
+                    fps INTEGER NOT NULL DEFAULT 10,
+                    resolution TEXT NOT NULL DEFAULT '1280x720',
                     created_at TEXT NOT NULL
                 );
 
@@ -314,7 +319,11 @@ class Database:
             if "account_status" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'approved'")
             if "requested_role" not in user_cols:
-                conn.execute("ALTER TABLE users ADD COLUMN requested_role TEXT NOT NULL DEFAULT 'employee'")
+                conn.execute("ALTER TABLE users ADD COLUMN requested_role TEXT NOT NULL DEFAULT ''")
+            if "requested_role_label" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN requested_role_label TEXT NOT NULL DEFAULT ''")
+            if "requested_permissions_json" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN requested_permissions_json TEXT NOT NULL DEFAULT '[]'")
             if "linked_person_name" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN linked_person_name TEXT DEFAULT ''")
 
@@ -325,6 +334,14 @@ class Database:
                 conn.execute("ALTER TABLE people ADD COLUMN last_action TEXT DEFAULT ''")
             if "photo_path" not in people_cols:
                 conn.execute("ALTER TABLE people ADD COLUMN photo_path TEXT DEFAULT ''")
+
+            camera_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cameras)").fetchall()}
+            if "threshold_pct" not in camera_cols:
+                conn.execute("ALTER TABLE cameras ADD COLUMN threshold_pct INTEGER NOT NULL DEFAULT 68")
+            if "fps" not in camera_cols:
+                conn.execute("ALTER TABLE cameras ADD COLUMN fps INTEGER NOT NULL DEFAULT 10")
+            if "resolution" not in camera_cols:
+                conn.execute("ALTER TABLE cameras ADD COLUMN resolution TEXT NOT NULL DEFAULT '1280x720'")
 
             session_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "revoked_reason" not in session_cols:
@@ -384,26 +401,6 @@ class Database:
                     ),
                 )
 
-            count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-            env_email = os.environ.get("FACEACCESS_ADMIN_EMAIL", "").strip()
-            env_pass = os.environ.get("FACEACCESS_ADMIN_PASSWORD", "").strip()
-            if count == 0 and env_email and env_pass:
-                conn.execute(
-                    """
-                    INSERT INTO users (first_name, last_name, email, phone, role, account_status, requested_role, linked_person_name, password_hash, created_at)
-                    VALUES (?, ?, ?, ?, ?, 'approved', 'manager', '', ?, ?)
-                    """,
-                    (
-                        "Руководитель",
-                        "Системы",
-                        env_email.lower(),
-                        "",
-                        "manager",
-                        hash_password(env_pass),
-                        now,
-                    ),
-                )
-                logger.info("Создан начальный руководитель из .env: %s", env_email.lower())
             self._seed_permission_catalog(conn)
 
     def _seed_permission_catalog(self, conn: sqlite3.Connection) -> None:
@@ -425,7 +422,6 @@ class Database:
             "camera:recognize": "Распознавание с камеры",
             "notifications:read": "Уведомления",
             "profile:self": "Свой профиль",
-            "roles:manage": "Создание ролей и функций",
         }
         for code, label in catalog.items():
             conn.execute(
@@ -433,54 +429,41 @@ class Database:
                 (code, label),
             )
 
-        # Стартовые шаблоны создаются только при первом создании БД.
-        # После этого роли полностью динамические: администратор может менять
-        # разрешения и удалять незащищённые шаблоны; удалённые роли не воскрешаются.
-        # При обновлении существующей БД пользовательские роли и назначения сохраняются.
-        starter_roles = {
-            "manager": (
-                "Администратор", "Полный рабочий доступ и управление ролями",
-                ["dashboard:read", "schedule:read", "schedule:write", "analytics:read",
-                 "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
-                 "people:read", "notifications:read", "profile:self", "roles:manage"],
-                ["dashboard", "schedule", "analytics", "reports", "attendance", "people",
-                 "notifications", "profile", "roles"], "index.html", False,
-            ),
-            "security": (
-                "Охрана", "Камеры и контроль проходов",
-                ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout",
-                 "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"],
-                ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False,
-            ),
-            "employee": (
-                "Сотрудник", "Личные данные и история проходов",
-                ["dashboard:self", "attendance:read_self", "profile:self"],
-                ["dashboard", "attendance", "profile"], "index.html", True,
-            ),
-            "staff": (
-                "Персонал", "Персональный статус и профиль",
-                ["dashboard:self", "attendance:read_self", "profile:self"],
-                ["dashboard", "profile"], "index.html", True,
-            ),
-        }
-        # Наличие защищённой bootstrap-роли означает, что это уже не первичная
-        # установка. Не восстанавливаем удалённые администратором starter-роли.
-        fresh_install = conn.execute("SELECT 1 FROM roles WHERE name = 'manager'").fetchone() is None
-        if fresh_install:
-            for name, (label, description, permissions, pages, landing, self_scoped) in starter_roles.items():
-                conn.execute(
-                    "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
-                    (name, label, description, landing, json.dumps(pages, ensure_ascii=False), int(self_scoped)),
-                )
-                for code in permissions:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                        (name, code),
-                    )
+        # Роли намеренно не создаются автоматически. Их создаёт администратор
+        # исключительно в Control Plane; Data Plane не получает bootstrap-роль.
 
-    # ------------------------------------------------------------------
-    # 1. Пользователи, заявки на доступ и RBAC
-    # ------------------------------------------------------------------
+        migration = "legacy_fixed_roles_removed_v1"
+        already_migrated = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?", (migration,)
+        ).fetchone()
+        if already_migrated is None:
+            # Однократно очищаем роли, которые поставлялись как системные шаблоны
+            # предыдущих версий. После миграции те же имена могут быть выбраны
+            # администратором как обычные пользовательские коды ролей.
+            legacy_roles = ("manager", "security", "employee", "staff")
+            placeholders = ",".join("?" for _ in legacy_roles)
+            # Preserve the legacy local administrator account during upgrade.
+            # Its old role is removed like every other role, but the account is not
+            # blocked: Control Plane remains the only place where it is managed.
+            conn.execute(
+                "UPDATE users SET role='', account_status=CASE WHEN role='manager' AND account_status='approved' THEN 'approved' ELSE 'blocked' END "
+                f"WHERE role IN ({placeholders})",
+                legacy_roles,
+            )
+            conn.execute(
+                f"DELETE FROM role_permissions WHERE role_name IN ({placeholders})",
+                legacy_roles,
+            )
+            conn.execute(
+                f"DELETE FROM roles WHERE name IN ({placeholders})",
+                legacy_roles,
+            )
+            conn.execute("DELETE FROM role_permissions WHERE permission_code = 'roles:manage'")
+            conn.execute("DELETE FROM permissions WHERE code = 'roles:manage'")
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (migration, _utc_iso()),
+            )
 
     def has_any_user(self) -> bool:
         with self._lock, self._connect() as conn:
@@ -492,16 +475,16 @@ class Database:
         last_name: str,
         email: str,
         password: str,
-        role: str = "manager",
+        role: str = "",
         phone: str = "",
         account_status: str = AccountStatus.APPROVED.value,
-        requested_role: Optional[str] = None,
+        requested_role: Optional[str] = "",
         linked_person_name: str = "",
     ) -> Dict[str, Any]:
         now = _utc_iso()
         clean_email = email.strip().lower()
-        norm_role = normalize_role(role)
-        req_role = normalize_role(requested_role or norm_role)
+        norm_role = str(role or "").strip().lower()
+        req_role = str(requested_role or "").strip().lower()
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
         with self._lock, self._connect() as conn:
             cur = conn.execute(
@@ -533,23 +516,49 @@ class Database:
         last_name: str,
         email: str,
         password: str,
-        requested_role: str = "employee",
+        requested_role: str = "",
         phone: str = "",
         linked_person_name: str = "",
+        requested_permissions: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
-        """Создаёт заявку со статусом `pending` — вход откроется после одобрения в Cerberus.exe."""
+        """Создаёт заявку pending; отклонённую заявку можно отправить повторно."""
+        clean_email = email.strip().lower()
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
-        return self.create_user(
-            first_name=first_name,
-            last_name=last_name,
-            email=email,
-            password=password,
-            role="employee",
-            phone=phone,
-            account_status=AccountStatus.PENDING.value,
-            requested_role=requested_role,
-            linked_person_name=linked,
-        )
+        requested = list(dict.fromkeys(str(x).strip() for x in (requested_permissions or []) if str(x).strip()))
+        now = _utc_iso()
+        with self._lock, self._connect() as conn:
+            existing = conn.execute("SELECT id, account_status FROM users WHERE email = ?", (clean_email,)).fetchone()
+            if existing is not None and str(existing["account_status"]).lower() != "declined":
+                raise ValueError("Аккаунт с таким email уже существует или ожидает решения администратора.")
+            if existing is not None:
+                uid = int(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE users SET first_name=?, last_name=?, phone=?, role='', account_status='pending',
+                        requested_role='', requested_role_label=?, requested_permissions_json=?,
+                        linked_person_name=?, password_hash=?, created_at=?
+                    WHERE id=?
+                    """,
+                    (first_name.strip(), last_name.strip(), phone.strip(), str(requested_role or "").strip()[:80],
+                     json.dumps(requested, ensure_ascii=False), linked, hash_password(password), now, uid),
+                )
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO users
+                    (first_name, last_name, email, phone, role, account_status, requested_role,
+                     requested_role_label, requested_permissions_json, linked_person_name, password_hash, created_at)
+                    VALUES (?, ?, ?, ?, '', 'pending', '', ?, ?, ?, ?, ?)
+                    """,
+                    (first_name.strip(), last_name.strip(), clean_email, phone.strip(),
+                     str(requested_role or "").strip()[:80], json.dumps(requested, ensure_ascii=False),
+                     linked, hash_password(password), now),
+                )
+                uid = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+            return self._user_public(row)
+
 
     def approve_user(
         self,
@@ -576,6 +585,19 @@ class Database:
                 "DELETE FROM sessions WHERE user_id = ? AND revoked_reason != ''",
                 (int(user_id),),
             )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+            return self._user_public(row)
+
+    def decline_user(self, user_id: int) -> Optional[Dict[str, Any]]:
+        """Declines a pending request without permanently reserving the email."""
+        with self._lock, self._connect() as conn:
+            existing = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+            if existing is None:
+                return None
+            if str(existing["account_status"]).lower() != "pending":
+                raise ValueError("Отклонить можно только ожидающую заявку.")
+            conn.execute("UPDATE users SET role='', account_status='declined' WHERE id=?", (int(user_id),))
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
             row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             return self._user_public(row)
 
@@ -779,8 +801,6 @@ class Database:
         linked = (row["linked_person_name"] or "").strip() or full_name
         dynamic = self.permissions_for_role(role)
         pages = self.pages_for_role(role)
-        if "roles:manage" in dynamic and "roles" not in pages:
-            pages.append("roles")
         return {
             "id": row["id"],
             "first_name": row["first_name"],
@@ -792,6 +812,8 @@ class Database:
             "role_label": self.role_label(role) or role,
             "account_status": row["account_status"],
             "requested_role": row["requested_role"],
+            "requested_role_label": row["requested_role_label"] if "requested_role_label" in row.keys() else "",
+            "requested_permissions": json.loads(row["requested_permissions_json"] or "[]") if "requested_permissions_json" in row.keys() else [],
             "linked_person_name": linked,
             "allowed_pages": pages or ["profile"],
             "permissions": dynamic,
@@ -814,13 +836,28 @@ class Database:
                     "zone": r["zone"],
                     "source": r["source"],
                     "active": bool(r["active"]),
+                    "threshold_pct": int(r["threshold_pct"] or 68),
+                    "fps": int(r["fps"] or 10),
+                    "resolution": str(r["resolution"] or "1280x720"),
                     "created_at": r["created_at"],
                 }
                 for r in rows
             ]
 
-    def add_camera(self, name: str, zone: str = "Главный вход", source: str = "0", active: bool = True) -> Dict[str, Any]:
-        return self.upsert_camera(name=name, zone=zone, source=source, active=active)
+    def add_camera(
+        self,
+        name: str,
+        zone: str = "Главный вход",
+        source: str = "0",
+        active: bool = True,
+        threshold_pct: int = 68,
+        fps: int = 10,
+        resolution: str = "1280x720",
+    ) -> Dict[str, Any]:
+        return self.upsert_camera(
+            name=name, zone=zone, source=source, active=active,
+            threshold_pct=threshold_pct, fps=fps, resolution=resolution,
+        )
 
     def upsert_camera(
         self,
@@ -829,19 +866,27 @@ class Database:
         source: str = "0",
         active: bool = True,
         camera_id: Optional[int] = None,
+        threshold_pct: int = 68,
+        fps: int = 10,
+        resolution: str = "1280x720",
     ) -> Dict[str, Any]:
+        threshold_pct = max(45, min(96, int(threshold_pct)))
+        fps = max(1, min(15, int(fps)))
+        resolution = str(resolution or "1280x720").strip().lower()
+        if resolution not in {"1280x720", "960x540", "640x360"}:
+            resolution = "1280x720"
         now = _utc_iso()
         with self._lock, self._connect() as conn:
             if camera_id is not None:
                 conn.execute(
-                    "UPDATE cameras SET name=?, zone=?, source=?, active=? WHERE id=?",
-                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, int(camera_id)),
+                    "UPDATE cameras SET name=?, zone=?, source=?, active=?, threshold_pct=?, fps=?, resolution=? WHERE id=?",
+                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, threshold_pct, fps, resolution, int(camera_id)),
                 )
                 cid = int(camera_id)
             else:
                 cur = conn.execute(
-                    "INSERT INTO cameras (name, zone, source, active, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, now),
+                    "INSERT INTO cameras (name, zone, source, active, threshold_pct, fps, resolution, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (name.strip(), zone.strip(), str(source).strip(), 1 if active else 0, threshold_pct, fps, resolution, now),
                 )
                 cid = cur.lastrowid
             r = conn.execute("SELECT * FROM cameras WHERE id = ?", (cid,)).fetchone()
@@ -851,7 +896,38 @@ class Database:
                 "zone": r["zone"],
                 "source": r["source"],
                 "active": bool(r["active"]),
+                "threshold_pct": int(r["threshold_pct"] or 68),
+                "fps": int(r["fps"] or 10),
+                "resolution": str(r["resolution"] or "1280x720"),
                 "created_at": r["created_at"],
+            }
+
+    def update_camera_settings(
+        self,
+        camera_id: int,
+        threshold_pct: Optional[int] = None,
+        fps: Optional[int] = None,
+        resolution: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM cameras WHERE id = ?", (int(camera_id),)).fetchone()
+            if row is None:
+                return None
+            new_threshold = max(45, min(96, int(threshold_pct if threshold_pct is not None else row["threshold_pct"])))
+            new_fps = max(1, min(15, int(fps if fps is not None else row["fps"])))
+            new_resolution = str(resolution if resolution is not None else row["resolution"] or "1280x720").strip().lower()
+            if new_resolution not in {"1280x720", "960x540", "640x360"}:
+                raise ValueError("Разрешение должно быть 1280x720, 960x540 или 640x360.")
+            conn.execute(
+                "UPDATE cameras SET threshold_pct=?, fps=?, resolution=? WHERE id=?",
+                (new_threshold, new_fps, new_resolution, int(camera_id)),
+            )
+            updated = conn.execute("SELECT * FROM cameras WHERE id = ?", (int(camera_id),)).fetchone()
+            return {
+                "id": updated["id"], "name": updated["name"], "zone": updated["zone"],
+                "source": updated["source"], "active": bool(updated["active"]),
+                "threshold_pct": int(updated["threshold_pct"]), "fps": int(updated["fps"]),
+                "resolution": str(updated["resolution"]), "created_at": updated["created_at"],
             }
 
     def delete_camera(self, camera_id: int) -> bool:
@@ -947,8 +1023,6 @@ class Database:
         if len(clean_label) > 80:
             raise ValueError("Название роли слишком длинное (макс. 80 символов).")
         normalized_permissions = list(dict.fromkeys(str(code).strip() for code in (permissions or []) if str(code).strip()))
-        if clean == "manager" and permissions is not None and "roles:manage" not in normalized_permissions:
-            raise ValueError("Нельзя лишить системную роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
             if permissions is not None:
                 allowed = {str(row["code"]) for row in conn.execute("SELECT code FROM permissions").fetchall()}
@@ -992,8 +1066,6 @@ class Database:
         with self._lock, self._connect() as conn:
             if conn.execute("SELECT 1 FROM users WHERE role = ? LIMIT 1", (clean,)).fetchone():
                 raise ValueError("Нельзя удалить роль, пока она назначена пользователям. Сначала переназначьте их.")
-            if clean == "manager":
-                raise ValueError("Нельзя удалить базовую роль первого администратора.")
             cur = conn.execute("DELETE FROM roles WHERE name = ?", (clean,))
             return cur.rowcount > 0
 
@@ -1193,7 +1265,7 @@ class Database:
     def record_attendance(
         self,
         person_name: str,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
         confidence: float = 0.0,
         emotion: str = "",
         work_start_hour: int = 8,
@@ -1208,17 +1280,8 @@ class Database:
         person_id = person["id"] if person else None
         group_name = person["group_name"] if person else "Гость"
 
-        # Ищем привязанную роль пользователя (например, Охранник / Начальник), если группа общая
-        linked_role = ""
-        with self._lock, self._connect() as conn:
-            urow = conn.execute(
-                "SELECT role FROM users WHERE LOWER(linked_person_name) = ? OR LOWER(first_name || ' ' || last_name) = ? LIMIT 1",
-                (person_name.strip().lower(), person_name.strip().lower()),
-            ).fetchone()
-            if urow:
-                linked_role = str(urow["role"] or "")
-
-        schedule = self.get_schedule_for_group(group_name, user_role=linked_role)
+        # График определяется группой человека, а не названием его RBAC-роли.
+        schedule = self.get_schedule_for_group(group_name)
         eval_res = evaluate_arrival_against_schedule(schedule, dt)
         is_late = bool(eval_res["is_late"])
         status = str(eval_res["status"])
@@ -1334,26 +1397,26 @@ class Database:
                 f"SELECT * FROM attendance {where_sql} ORDER BY event_date DESC, check_in DESC LIMIT ?",
                 params,
             ).fetchall()
-            return [self._attendance_dict(r) for r in rows]
+            camera_labels = {
+                str(camera["id"]): str(camera["name"])
+                for camera in conn.execute("SELECT id, name FROM cameras").fetchall()
+            }
+            result = [self._attendance_dict(row) for row in rows]
+            for item in result:
+                camera_id = str(item.get("camera_id", ""))
+                item["camera_label"] = camera_labels.get(camera_id, camera_id)
+            return result
 
     def get_personal_attendance_summary(
         self,
         person_name: str,
         today_str: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Персональная сводка для ролей `employee` (свои опоздания) и `staff` (опоздала/не опоздала)."""
+        """Персональная сводка для пользователя, которому выдано attendance:read_self."""
         today = today_str or date.today().isoformat()
         rows = self.list_attendance(exact_person_name=person_name, limit=90)
         person = self.get_person_by_name(person_name)
         p_group = person["group_name"] if person else ""
-        linked_role = ""
-        with self._lock, self._connect() as conn:
-            urow = conn.execute(
-                "SELECT role FROM users WHERE LOWER(linked_person_name) = ? OR LOWER(first_name || ' ' || last_name) = ? LIMIT 1",
-                (person_name.strip().lower(), person_name.strip().lower()),
-            ).fetchone()
-            if urow:
-                linked_role = str(urow["role"] or "")
 
         schedule_cache: Dict[str, Dict[str, Any]] = {}
 
@@ -1362,7 +1425,7 @@ class Database:
             # стирать факт опоздания. Пересчитываем его по времени входа и расписанию.
             group = str(row.get("group") or p_group or "")
             if group not in schedule_cache:
-                schedule_cache[group] = self.get_schedule_for_group(group, user_role=linked_role)
+                schedule_cache[group] = self.get_schedule_for_group(group)
             try:
                 event_dt = datetime.strptime(
                     f"{row['date']} {row['check_in']}", "%Y-%m-%d %H:%M"
@@ -1384,7 +1447,7 @@ class Database:
             check_out_today = today_rec["check_out"]
 
         late_rows = [r for r in rows if _row_is_late(r)]
-        sched = self.get_schedule_for_group(p_group, user_role=linked_role)
+        sched = self.get_schedule_for_group(p_group)
         try:
             ref_dt = datetime.strptime(today, "%Y-%m-%d")
         except Exception:

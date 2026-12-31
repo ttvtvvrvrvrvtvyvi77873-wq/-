@@ -16,7 +16,7 @@ int main() {
     assert(parse_theme("dark") == ThemeMode::Dark);
     assert(parse_theme("DARK") == ThemeMode::Dark);
     assert(parse_theme("light") == ThemeMode::Light);
-    assert(parse_theme("unknown") == ThemeMode::Light);
+    assert(parse_theme("unknown") == ThemeMode::Dark);
     assert(toggle_theme_mode(ThemeMode::Dark) == ThemeMode::Light);
     assert(toggle_theme_mode(ThemeMode::Light) == ThemeMode::Dark);
 
@@ -24,9 +24,12 @@ int main() {
     const auto light_p = get_theme_palette(ThemeMode::Light);
     assert(dark_p.use_dark_titlebar == true);
     assert(light_p.use_dark_titlebar == false);
+    assert(parse_theme("") == ThemeMode::Dark);
+    assert(parse_theme("invalid") == ThemeMode::Dark);
+    assert(parse_theme("light") == ThemeMode::Light);
     assert(dark_p.window_bg.r != light_p.window_bg.r);
     assert(dark_p.sidebar_bg.r != light_p.sidebar_bg.r);
-    assert(dark_p.border_active.b > 200);
+    assert(dark_p.border_active.g > 200);
 
     assert(build_app_url(5000, "/camera.html", ThemeMode::Dark) ==
            "http://127.0.0.1:5000/camera.html?theme=dark");
@@ -85,6 +88,13 @@ int main() {
     assert(json_get_int(status_json, "people_count") == 12);
     assert(json_get_int(status_json, "inside_count") == 5);
     assert(json_get_int(status_json, "missing_key", -7) == -7);
+
+    const std::string access_request_json =
+        "{\"requested_permissions\":[\"camera:view\",\"attendance:read_self\"]}";
+    const auto requested_permissions = json_get_string_array(access_request_json, "requested_permissions");
+    assert(requested_permissions.size() == 2);
+    assert(requested_permissions[0] == "camera:view");
+    assert(requested_permissions[1] == "attendance:read_self");
 
     const std::string list_json =
         "{\"event\":\"people_list\",\"items\":["

@@ -587,6 +587,7 @@ class ReIDPipeline:
         database: FaceDatabase,
         model_name: str = DEFAULT_MODEL,
         use_adaptive_threshold: bool = True,
+        threshold_override: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Обрабатывает кадр с указанной камеры с учётом rate limit, адаптивного порога и Re-ID."""
         allowed, retry_after = self.rate_limiter.allow(camera_id)
@@ -599,8 +600,8 @@ class ReIDPipeline:
 
         self.health_monitor.heartbeat(camera_id)
 
-        threshold: Optional[float] = None
-        if use_adaptive_threshold:
+        threshold: Optional[float] = threshold_override
+        if use_adaptive_threshold and threshold_override is None:
             try:
                 bgr = _load_bgr_image(image)
                 det = detect_face(bgr, camera_id=camera_id)

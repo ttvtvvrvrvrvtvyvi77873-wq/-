@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace cerberus {
 
@@ -97,6 +98,40 @@ inline std::string json_get_string(const std::string& obj, const std::string& ke
         }
     }
     return def;
+}
+
+inline std::vector<std::string> json_get_string_array(const std::string& obj, const std::string& key) {
+    std::vector<std::string> result;
+    size_t pos = json_find_value_start(obj, key);
+    if (pos == std::string::npos || pos >= obj.size() || obj[pos] != '[') return result;
+    ++pos;
+    while (pos < obj.size()) {
+        while (pos < obj.size() && (std::isspace(static_cast<unsigned char>(obj[pos])) || obj[pos] == ',')) ++pos;
+        if (pos >= obj.size() || obj[pos] == ']') break;
+        if (obj[pos] != '"') return {};
+        ++pos;
+        std::string value;
+        bool closed = false;
+        while (pos < obj.size()) {
+            char ch = obj[pos++];
+            if (ch == '"') { closed = true; break; }
+            if (ch == '\\' && pos < obj.size()) {
+                char esc = obj[pos++];
+                switch (esc) {
+                    case '"': value.push_back('"'); break;
+                    case '\\': value.push_back('\\'); break;
+                    case '/': value.push_back('/'); break;
+                    case 'n': value.push_back('\n'); break;
+                    case 'r': value.push_back('\r'); break;
+                    case 't': value.push_back('\t'); break;
+                    default: value.push_back(esc); break;
+                }
+            } else value.push_back(ch);
+        }
+        if (!closed) return {};
+        result.push_back(std::move(value));
+    }
+    return result;
 }
 
 inline int json_get_int(const std::string& obj, const std::string& key, int def = 0) {

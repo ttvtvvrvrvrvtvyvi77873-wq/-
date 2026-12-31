@@ -27,7 +27,7 @@ class CameraRegistry:
         return self.db.delete_camera(int(cam_id))
 
 
-def probe_local_cameras(max_index: int = 6) -> List[int]:
+def probe_local_cameras(max_index: int = 16) -> List[int]:
     """Открывает индексы 0..max_index и возвращает те, с которых реально читается кадр."""
     import os
 

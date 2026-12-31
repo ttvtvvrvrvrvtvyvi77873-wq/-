@@ -4,13 +4,13 @@
 
 Проверяют ВСЮ двухуровневую архитектуру (Control Plane + Data Plane + RBAC + модули):
 1. `backend/db.py` — хэширование паролей (`scrypt`), заявки на доступ (`pending -> approved -> blocked`),
-   роли RBAC (`manager`, `security`, `employee`, `staff`), камеры, посещаемость и аудит.
+   динамические роли RBAC из БД, камеры, посещаемость и аудит.
 2. `modules/*` — RBAC-матрица, Control Plane Guard, Yandex Cloud YDB / PostgreSQL / SQLite конфиг,
    бэкапы, SecretsVault (ротация AES-256/HMAC + маскирование), PresenceTracker и мониторинг здоровья.
 3. `backend/app.py` (Data Plane) —
    - раздача статики (`index.html`, `css/style.css`, `js/main.js`, `manifest.json`) с правильными MIME;
    - блокировка всех админ-изменений с веб-сайта (`403 Control Plane Only`);
-   - строгая изоляция ролей (`manager`, `security`, `employee`, `staff`);
+   - строгая изоляция по выданным разрешениям;
    - персональная область видимости (`employee` и `staff` видят ТОЛЬКО свои записи).
 
 Запуск:
@@ -52,9 +52,24 @@ from modules.database import (
     list_local_backups,
     test_cloud_connection as check_cloud_connection,
 )
+from modules.database.schedules import infer_base_category
 from modules.monitoring import collect_system_health
 from modules.recognition import PresenceTracker
 from modules.secrets_vault import SecretsVault
+
+
+def test_infer_base_category_handles_post_inflections_without_false_positives() -> None:
+    assert infer_base_category("Пост охраны") == "Охранник"
+    assert infer_base_category("Постовой") == "Охранник"
+    assert infer_base_category("Постовые") == "Охранник"
+    assert infer_base_category("Постового") == "Охранник"
+    assert infer_base_category("Постовая смена") == "Охранник"
+    assert infer_base_category("на постах") == "Охранник"
+    assert infer_base_category("постами") == "Охранник"
+    assert infer_base_category("Постоянный персонал") == "Персонал"
+    assert infer_base_category("Поставщики") == "Сотрудники"
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -70,25 +85,177 @@ def _demo_roles(db):
     _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
     _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
     _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
-    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+    _grant(db, "analytics_operator", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
 
 
-def test_fresh_database_seeds_editable_starter_roles_once(tmp_path: Path) -> None:
+def test_fresh_database_starts_without_bootstrap_roles_or_users(tmp_path: Path) -> None:
     db_path = tmp_path / "fresh.db"
     db = Database(db_path)
-    roles = {role["name"]: role for role in db.list_roles()}
 
-    assert {"manager", "security", "employee", "staff"} <= set(roles)
-    assert "roles:manage" in roles["manager"]["permissions"]
-    assert "camera:view" in roles["security"]["permissions"]
-    assert "attendance:read_all" in roles["security"]["permissions"]
-    assert "attendance:read_self" in roles["employee"]["permissions"]
-    assert "attendance:read_self" in roles["staff"]["permissions"]
+    assert db.list_roles() == []
+    assert db.has_any_user() is False
+    assert not any(item["code"].startswith("roles:") for item in db.list_permissions())
 
-    # Starter roles are ordinary DB records: deleting one is respected after restart.
-    assert db.delete_role("staff") is True
     reopened = Database(db_path)
-    assert "staff" not in {role["name"] for role in reopened.list_roles()}
+    assert reopened.list_roles() == []
+    assert reopened.has_any_user() is False
+
+
+
+
+
+def test_legacy_manager_account_survives_role_removal_for_control_plane(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-manager.db"
+    db = Database(db_path)
+    db.upsert_role("manager", "Legacy manager", permissions=["dashboard:read"])
+    db.create_user(
+        "Local", "Administrator", "local-admin@example.test", "LocalAdmin123!",
+        role="manager", account_status="approved",
+    )
+    db.create_user(
+        "Blocked", "Administrator", "blocked-admin@example.test", "BlockedAdmin123!",
+        role="manager", account_status="blocked",
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            ("legacy_fixed_roles_removed_v1",),
+        )
+
+    migrated = Database(db_path)
+    admin = next(user for user in migrated.list_users() if user["email"] == "local-admin@example.test")
+    assert admin["role"] == ""
+    assert admin["account_status"] == "approved"
+    blocked_admin = next(user for user in migrated.list_users() if user["email"] == "blocked-admin@example.test")
+    assert blocked_admin["role"] == ""
+    assert blocked_admin["account_status"] == "blocked"
+    assert all(role["name"] != "manager" for role in migrated.list_roles())
+
+
+def test_presence_tracker_deduplicates_same_person_across_camera_workers() -> None:
+    tracker = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
+    # Both camera workers receive the same shared tracker instance.
+    assert tracker.should_record("person:42", now_ts=100.0) is True
+    assert tracker.should_record("person:42", now_ts=101.0) is False
+    assert tracker.should_record("person:42", now_ts=113.0) is True
+    # Unknown/spoof cooldowns are scoped per camera so unrelated visitors
+    # seen by another camera are not suppressed.
+    assert tracker.should_record("__unknown__:1", is_unknown=True, now_ts=200.0) is True
+    assert tracker.should_record("__unknown__:2", is_unknown=True, now_ts=201.0) is True
+    assert tracker.should_record("__unknown__:1", is_unknown=True, now_ts=202.0) is False
+
+
+def test_unassigned_local_control_plane_account_cannot_login_to_data_plane(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    db.create_user(
+        "Local", "Administrator", "local-only@example.test", "LocalAdmin123!",
+        role="", account_status="approved",
+    )
+    response = app.test_client().post(
+        "/api/auth/login",
+        json={"email": "local-only@example.test", "password": "LocalAdmin123!"},
+    )
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "control_plane_only"
+    assert "Set-Cookie" not in response.headers
+
+
+def test_legacy_camera_schema_migrates_individual_settings_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "legacy-camera-schema.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE cameras (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+            "zone TEXT NOT NULL DEFAULT 'Главный вход', source TEXT NOT NULL DEFAULT '0', "
+            "active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO cameras (name, zone, source, active, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("Legacy camera", "Entry", "0", 1, "2026-01-01T00:00:00+00:00"),
+        )
+
+    db = Database(db_path)
+    camera = db.list_cameras()[0]
+    assert camera["name"] == "Legacy camera"
+    assert camera["threshold_pct"] == 68
+    assert camera["fps"] == 10
+    assert camera["resolution"] == "1280x720"
+
+
+def test_camera_registry_has_no_fixed_count_and_persists_individual_settings(tmp_path: Path) -> None:
+    db_path = tmp_path / "camera-settings.db"
+    db = Database(db_path)
+    cameras = [
+        db.add_camera(f"Camera {index}", zone=f"Zone {index % 4}", source=str(index))
+        for index in range(24)
+    ]
+    listed = db.list_cameras()
+    assert len(listed) >= 25  # Existing default camera plus all 24 added entries.
+    assert len({int(item["id"]) for item in cameras}) == 24
+
+    camera_id = int(cameras[7]["id"])
+    updated = db.update_camera_settings(
+        camera_id, threshold_pct=87, fps=7, resolution="960x540"
+    )
+    assert updated is not None
+    assert updated["threshold_pct"] == 87
+    assert updated["fps"] == 7
+    assert updated["resolution"] == "960x540"
+
+    reopened = Database(db_path)
+    saved = next(item for item in reopened.list_cameras() if int(item["id"]) == camera_id)
+    assert saved["threshold_pct"] == 87
+    assert saved["fps"] == 7
+    assert saved["resolution"] == "960x540"
+
+
+def test_access_request_permissions_are_not_granted_and_declined_request_can_resubmit(tmp_path: Path) -> None:
+    db = Database(tmp_path / "access-requests.db")
+    role = db.upsert_role(
+        "camera_viewer", "Оператор просмотра",
+        pages=["camera", "profile"],
+        permissions=["camera:view", "profile:self"],
+    )
+    assert role["name"] == "camera_viewer"
+
+    request = db.request_user_access(
+        first_name="Ирина",
+        last_name="Тестова",
+        email="irina@example.test",
+        password="InitialPass123!",
+        requested_role="Оператор камер",
+        requested_permissions=["camera:view", "profile:self"],
+    )
+    assert request["account_status"] == "pending"
+    assert request["role"] == ""
+    assert request["permissions"] == []
+    assert request["requested_role_label"] == "Оператор камер"
+    assert set(request["requested_permissions"]) == {"camera:view", "profile:self"}
+
+    declined = db.decline_user(request["id"])
+    assert declined is not None and declined["account_status"] == "declined"
+
+    resubmitted = db.request_user_access(
+        first_name="Ирина",
+        last_name="Тестова",
+        email="irina@example.test",
+        password="UpdatedPass123!",
+        requested_role="Оператор контроля",
+        requested_permissions=["camera:view"],
+    )
+    assert resubmitted["id"] == request["id"]
+    assert resubmitted["account_status"] == "pending"
+    assert resubmitted["role"] == ""
+    assert resubmitted["requested_role_label"] == "Оператор контроля"
+    assert resubmitted["requested_permissions"] == ["camera:view"]
+
+    approved = db.approve_user(request["id"], role="camera_viewer")
+    assert approved is not None
+    assert approved["account_status"] == "approved"
+    assert approved["role"] == "camera_viewer"
+    assert approved["permissions"] == ["camera:view", "profile:self"]
 
 
 def test_scrypt_password_hashing_and_verification() -> None:
@@ -189,8 +356,8 @@ def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
     db = Database(tmp_path / "rbac.db")
     _demo_roles(db)
     by_name = {r["name"]: r for r in db.list_roles()}
-    assert "analytics:read" in by_name["manager"]["permissions"]
-    assert "camera:view" not in by_name["manager"]["permissions"]
+    assert "analytics:read" in by_name["analytics_operator"]["permissions"]
+    assert "camera:view" not in by_name["analytics_operator"]["permissions"]
     assert "camera:view" in by_name["security"]["permissions"]
     assert "reports:generate" not in by_name["security"]["permissions"]
     assert by_name["employee"]["self_scoped"] is True
@@ -407,7 +574,7 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
 
     # 4. Одобряем 3 роли через Control Plane (db.approve_user)
     db.approve_user(pending_uid, "staff")
-    mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="manager", account_status="approved")
+    mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="analytics_operator", account_status="approved")
     sec = db.create_user("Сергей", "Охранник", "guard@factory.ru", "GuardPass123!", role="security", account_status="approved")
 
     # Для проверки нескольких RBAC-ролей используем отдельные Bearer-сессии.
@@ -642,7 +809,10 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     client = app.test_client()
 
     # Добавляем камеру в общую БД (как делает Cerberus.exe через CameraRegistry)
-    db.add_camera("КПП Северный", zone="Северная проходная", source="0")
+    camera = db.add_camera("КПП Северный", zone="Северная проходная", source="0")
+    camera_id = str(camera["id"])
+    camera2 = db.add_camera("КПП Южный", zone="Южная проходная", source="1")
+    camera2_id = str(camera2["id"])
     db.record_attendance("Анна Смирнова", camera_id="КПП Северный", confidence=0.93, work_start_hour=8, work_start_minute=30)
 
     sec = db.create_user("Олег", "Охранник", "sec_cam@factory.ru", "GuardPass123!", role="security", account_status="approved")
@@ -662,15 +832,29 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     # Имитируем активный поток от Cerberus.exe в desktop_data/live_bridge
     bridge_dir = (Path(__file__).resolve().parent.parent / "desktop_data" / "live_bridge").resolve()
     bridge_dir.mkdir(parents=True, exist_ok=True)
-    frame_file = bridge_dir / "live_web.jpg"
-    meta_file = bridge_dir / "live_web_meta.json"
+    frame_file = bridge_dir / f"live_web_{camera_id}.jpg"
+    meta_file = bridge_dir / f"live_web_meta_{camera_id}.json"
+    frame_file2 = bridge_dir / f"live_web_{camera2_id}.jpg"
+    meta_file2 = bridge_dir / f"live_web_meta_{camera2_id}.json"
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+    fake_jpg2 = b"\xff\xd8\xff\xe1\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     try:
         frame_file.write_bytes(fake_jpg)
+        frame_file2.write_bytes(fake_jpg2)
+        meta_file2.write_text(
+            json.dumps({
+                "active": True, "camera_id": int(camera2_id), "source": "desktop_app",
+                "camera_index": 1, "camera_label": "КПП Южный · Южная проходная",
+                "faces": 0, "matched_name": "", "matched_action": "",
+                "confidence_pct": 0, "latency_ms": 14, "updated_at": _time.time(),
+            }),
+            encoding="utf-8",
+        )
         meta_file.write_text(
             json.dumps(
                 {
                     "active": True,
+                    "camera_id": int(camera_id),
                     "source": "desktop_app",
                     "camera_index": 0,
                     "camera_label": "КПП Северный · Северная проходная",
@@ -685,7 +869,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
             encoding="utf-8",
         )
 
-        st_res = client.get("/api/camera/live-state", headers=sec_h)
+        st_res = client.get(f"/api/camera/live-state?camera_id={camera_id}", headers=sec_h)
         assert st_res.status_code == 200
         st = st_res.get_json()
         assert st["active"] is True
@@ -694,23 +878,30 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
         assert any(c["name"] == "КПП Северный" for c in st["configured_cameras"])
 
         # Кадр отдаётся напрямую с заголовком Bearer без getUserMedia
-        fr_res = client.get("/api/camera/live-frame", headers=sec_h)
+        fr_res = client.get(f"/api/camera/live-frame?camera_id={camera_id}", headers=sec_h)
         assert fr_res.status_code == 200
         assert fr_res.mimetype == "image/jpeg"
         assert fr_res.data == fake_jpg
 
         # Нажатие «Запустить» на сайте при активной камере Cerberus.exe подключается к её потоку
-        start_res = client.post("/api/camera/server-start", json={"camera_id": "1"}, headers=sec_h)
+        start_res = client.post("/api/camera/server-start", json={"camera_id": camera_id}, headers=sec_h)
         assert start_res.status_code == 200
         assert start_res.get_json()["active"] is True
         assert start_res.get_json()["source"] == "desktop_app"
+
+        # Второй поток использует собственные кадр и метаданные, не перезаписывая первый.
+        st2 = client.get(f"/api/camera/live-state?camera_id={camera2_id}", headers=sec_h).get_json()
+        fr2 = client.get(f"/api/camera/live-frame?camera_id={camera2_id}", headers=sec_h)
+        assert st2["camera_label"] == "КПП Южный · Южная проходная"
+        assert fr2.status_code == 200 and fr2.data == fake_jpg2
+        assert fr_res.data == fake_jpg
 
         # /api/camera/log подтягивает распознавания из общей БД Cerberus.exe
         log_res = client.get("/api/camera/log", headers=sec_h)
         assert log_res.status_code == 200
         assert any(ev["name"] == "Анна Смирнова" for ev in log_res.get_json()["events"])
     finally:
-        for p in (frame_file, meta_file):
+        for p in (frame_file, meta_file, frame_file2, meta_file2):
             try:
                 p.unlink(missing_ok=True)
             except Exception:
@@ -736,11 +927,12 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
     # 1. Имитируем HD-кадр от Cerberus.exe и проверяем ETag / 304 Not Modified (высокий FPS без лишнего трафика)
+    camera_id = str(db.list_cameras()[0]["id"])
     bridge_dir = desktop_dir / "live_bridge"
     bridge_dir.mkdir(parents=True, exist_ok=True)
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
-    (bridge_dir / "live_web.jpg").write_bytes(fake_jpg)
-    (bridge_dir / "live_web_meta.json").write_text(
+    (bridge_dir / f"live_web_{camera_id}.jpg").write_bytes(fake_jpg)
+    (bridge_dir / f"live_web_meta_{camera_id}.json").write_text(
         json.dumps(
             {
                 "active": True,
@@ -760,7 +952,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
         encoding="utf-8",
     )
 
-    r1 = client.get("/api/camera/live-frame", headers=sec_h)
+    r1 = client.get(f"/api/camera/live-frame?camera_id={camera_id}", headers=sec_h)
     assert r1.status_code == 200
     etag = r1.headers.get("ETag")
     assert etag
@@ -769,7 +961,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     assert r2.data == b""
 
     # 2. Снимок с веб-сайта (`POST /api/camera/server-snap`) сохраняет JPEG и кладёт событие в web_inbox для Cerberus.exe
-    snap_res = client.post("/api/camera/server-snap", json={"camera_id": "Главный вход HD", "manual": True}, headers=sec_h)
+    snap_res = client.post("/api/camera/server-snap", json={"camera_id": camera_id, "manual": True}, headers=sec_h)
     assert snap_res.status_code == 200
     snap_body = snap_res.get_json()
     assert snap_body["synced_to_desktop"] is True
@@ -857,7 +1049,7 @@ def test_session_tokens_are_hashed_at_rest_and_password_change_revokes_other_ses
     db = Database(tmp_path / "session-security.db")
     user = db.create_user(
         "Мария", "Соколова", "session-security@example.test",
-        "InitialPass123!", role="manager", account_status="approved",
+        "InitialPass123!", role="analytics_operator", account_status="approved",
     )
     current_token = db.create_session(user["id"])
     other_token = db.create_session(user["id"])
@@ -905,8 +1097,8 @@ def test_existing_plaintext_session_tokens_are_migrated_once(tmp_path: Path) -> 
             """INSERT INTO users
             (id, first_name, last_name, email, phone, role, account_status,
              requested_role, linked_person_name, password_hash, created_at)
-            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'manager',
-                    'approved', 'manager', '', ?, ?)""",
+            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'legacy_role',
+                    'approved', 'legacy_role', '', ?, ?)""",
             (hash_password("LegacyPass123!"), now),
         )
         conn.execute(
@@ -936,7 +1128,7 @@ def test_browser_login_uses_httponly_cookie_csrf_guard_and_logout(tmp_path: Path
     app, db = _make_test_app(tmp_path)
     user = db.create_user(
         "Анна", "Тестова", "cookie@example.test",
-        "CookiePass123!", role="manager", account_status="approved",
+        "CookiePass123!", role="analytics_operator", account_status="approved",
     )
     other_token = db.create_session(user["id"])
     client = app.test_client()
@@ -1014,7 +1206,7 @@ def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
     app, db = _make_test_app(tmp_path)
     user = db.create_user(
         "Дмитрий", "Проверка", "ratelimit@example.test",
-        "CorrectPass123!", role="manager", account_status="approved",
+        "CorrectPass123!", role="analytics_operator", account_status="approved",
     )
     client = app.test_client()
     for _ in range(8):
@@ -1090,16 +1282,16 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
         permissions=["dashboard:read", "attendance:read_all", "attendance:export"],
         self_scoped=True,
     )
-    manager = db.create_user(
-        "Carol", "Manager", "carol@example.test", "CarolPass123!",
+    org_reader = db.create_user(
+        "Carol", "Operator", "carol@example.test", "CarolPass123!",
         role="org_reader", account_status="approved",
     )
-    manager_headers = {"Authorization": "Bearer " + db.create_session(manager["id"])}
-    all_rows = client.get("/api/attendance", headers=manager_headers)
+    org_reader_headers = {"Authorization": "Bearer " + db.create_session(org_reader["id"])}
+    all_rows = client.get("/api/attendance", headers=org_reader_headers)
     assert all_rows.status_code == 200
     assert {row["name"] for row in all_rows.get_json()["items"]} == {"Alice Example", "Bob Example"}
     assert all_rows.get_json()["self_scoped"] is False
-    org_dashboard = client.get("/api/dashboard", headers=manager_headers)
+    org_dashboard = client.get("/api/dashboard", headers=org_reader_headers)
     assert org_dashboard.status_code == 200
     assert org_dashboard.get_json()["mode"] == "organization"
 
@@ -1117,6 +1309,37 @@ def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_pa
     pwa = client.get("/api/pwa/sync", headers=profile_headers)
     assert pwa.status_code == 403
     assert pwa.get_json()["control_plane_only"] is True
+
+
+
+def test_data_plane_accepts_freeform_access_request_but_blocks_role_administration(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    response = client.post(
+        "/api/auth/request-access",
+        json={
+            "first_name": "Новая",
+            "last_name": "Пользователь",
+            "email": "new-access@example.test",
+            "password": "NewAccess123!",
+            "requested_role": "Оператор проходной",
+            "requested_permissions": ["camera:view", "attendance:read_self"],
+        },
+    )
+    assert response.status_code == 201
+    request_data = response.get_json()["request"]
+    assert request_data["account_status"] == "pending"
+    assert request_data["role"] == ""
+    assert request_data["permissions"] == []
+    assert request_data["requested_role_label"] == "Оператор проходной"
+    assert set(request_data["requested_permissions"]) == {"camera:view", "attendance:read_self"}
+
+    assert client.get("/api/roles").status_code == 403
+    assert client.post("/api/roles", json={"name": "not_allowed", "label": "Not allowed"}).status_code == 403
+    assert client.get("/api/permissions").status_code == 403
+    assert client.get("/api/permissions/public").status_code == 200
 
 
 def test_public_access_request_cannot_choose_another_person_attendance_identity(tmp_path: Path) -> None:
@@ -1141,3 +1364,11 @@ def test_public_access_request_cannot_choose_another_person_attendance_identity(
     assert response.status_code == 201
     user = next(u for u in db.list_users() if u["email"] == "new-employee@example.test")
     assert user["linked_person_name"] == "Новый Сотрудник"
+
+def test_group_schedule_category_supports_english_names_and_exact_post_token():
+    assert infer_base_category("Security") == "Охранник"
+    assert infer_base_category("Manager") == "Начальник"
+    assert infer_base_category("Staff") == "Персонал"
+    assert infer_base_category("Employee") == "Сотрудники"
+    assert infer_base_category("Пост охраны") == "Охранник"
+    assert infer_base_category("Постоянный персонал") == "Персонал"

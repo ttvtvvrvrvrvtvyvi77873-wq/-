@@ -2,7 +2,7 @@
  * Единый API-клиент для веб-портала Data Plane (`frontend/js/api.js`, v5.0).
  * =========================================================================
  * Поддерживает:
- * - Авторизацию Bearer и кэширование роли RBAC (`manager`, `security`, `employee`, `staff`)
+ * - Авторизацию Bearer и кэширование динамической роли RBAC
  * - Подачу заявки на доступ (`requestAccess`) для подтверждения в локальном Cerberus.exe
  * - Персональную сводку опозданий (`getMyAttendance`) для сотрудников и персонала
  * - Безопасное скачивание отчётов и обработку 401/403 (Control Plane Only)
@@ -246,7 +246,7 @@
         method: "POST",
         body: JSON.stringify({
           image_base64: imageBase64,
-          camera_id: cameraId || "cam-1",
+          camera_id: cameraId || "0",
           with_extras: Boolean(withExtras),
           manual: Boolean(manual),
         }),
@@ -254,27 +254,28 @@
     },
     getCameraLog: () => apiRequest("/api/camera/log"),
     getCameras: () => apiRequest("/api/cameras"),
-    getCameraLiveState: () => apiRequest("/api/camera/live-state"),
+    getCameraLiveState: (cameraId) => apiRequest("/api/camera/live-state?camera_id=" + encodeURIComponent(cameraId || "0")),
     startServerCamera: (cameraId) =>
       apiRequest("/api/camera/server-start", {
         method: "POST",
         body: JSON.stringify({ camera_id: cameraId || "" }),
       }),
-    stopServerCamera: () =>
+    stopServerCamera: (cameraId) =>
       apiRequest("/api/camera/server-stop", {
         method: "POST",
+        body: JSON.stringify({ camera_id: cameraId || "0" }),
       }),
     snapServerCamera: (cameraId, manual) =>
       apiRequest("/api/camera/server-snap", {
         method: "POST",
         body: JSON.stringify({ camera_id: cameraId || "", manual: manual !== false }),
       }),
-    fetchCameraLiveFrameBlob: async (lastEtag) => {
+    fetchCameraLiveFrameBlob: async (lastEtag, cameraId) => {
       const token = getToken();
       const headers = {};
       if (token) headers["Authorization"] = "Bearer " + token;
       if (lastEtag) headers["If-None-Match"] = lastEtag;
-      const res = await fetch(API_BASE + "/api/camera/live-frame", {
+      const res = await fetch(API_BASE + "/api/camera/live-frame?camera_id=" + encodeURIComponent(cameraId || "0"), {
         headers,
         cache: "no-store",
       });
@@ -304,7 +305,7 @@
     sendHeartbeat: (cameraId) =>
       apiRequest("/api/cameras/heartbeat", {
         method: "POST",
-        body: JSON.stringify({ camera_id: cameraId || "cam-1" }),
+        body: JSON.stringify({ camera_id: cameraId || "0" }),
       }),
     getReidMap: () => apiRequest("/api/reid/map"),
 

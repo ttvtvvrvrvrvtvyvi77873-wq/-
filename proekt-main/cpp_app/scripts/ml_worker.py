@@ -396,7 +396,8 @@ class DesktopStore:
         status: str,
         confidence_pct: int,
         latency_ms: int,
-        camera_id: str = "Главный вход",
+        camera_id: str = "0",
+        camera_label: str = "",
         photo_path: str = "",
         snapshot_bgr: Any = None,
         event_time: Optional[str] = None,
@@ -424,7 +425,8 @@ class DesktopStore:
                 "status": status,
                 "confidence_pct": int(confidence_pct),
                 "latency_ms": int(latency_ms),
-                "camera_id": camera_id,
+                "camera_id": str(camera_id),
+                "camera_label": str(camera_label or camera_id),
                 "photo_path": final_photo,
             }
             self.data["journal"].insert(0, entry)
@@ -432,7 +434,7 @@ class DesktopStore:
             self._save()
 
             if sync_to_shared_db:
-                # Записываем проход в общую SQL-базу, чтобы веб-портал (Начальник / Охранник / Сотрудник / Персонал) сразу его видел!
+                # Записываем проход в общую SQL-базу, чтобы сотрудники с соответствующими разрешениями Data Plane сразу его видели.
                 if status in ("Зашёл", "Ушёл"):
                     cfg = get_config()
                     try:
@@ -451,7 +453,7 @@ class DesktopStore:
                         self.shared_db.add_notification(
                             "warning",
                             "Неизвестное лицо на камере",
-                            f"Зафиксирован неизвестный посетитель ({camera_id}, {t_now}).",
+                            f"Зафиксирован неизвестный посетитель ({camera_label or camera_id}, {t_now}).",
                         )
                     except Exception:
                         pass
@@ -591,18 +593,30 @@ class DesktopStore:
 class CameraEngine:
     """Живой захват веб-камеры OpenCV HD 720p + детекция + распознавание + BMP-кадры."""
 
-    def __init__(self, store: DesktopStore, detector: FaceDetectorHelper) -> None:
+    def __init__(
+        self,
+        store: DesktopStore,
+        detector: FaceDetectorHelper,
+        recognition_semaphore: Optional[threading.Semaphore] = None,
+        presence_tracker: Optional[PresenceTracker] = None,
+    ) -> None:
         self.store = store
         self.detector = detector
-        self.presence = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
+        self.recognition_semaphore = recognition_semaphore or threading.Semaphore(1)
+        self.presence = presence_tracker or PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
         self.running = False
+        self.connected = False
         self.camera_index = 0
+        self.camera_id = 0
+        self.camera_source: Any = 0
         self.camera_label = "Камера #0 · Главный вход"
         self.threshold_pct = 68
         self.thread: Optional[threading.Thread] = None
         self.last_raw_frame: Any = None
         self.last_face_box: Optional[Tuple[int, int, int, int]] = None
         self.frame_lock = threading.Lock()
+        self.capture_lock = threading.Lock()
+        self.capture: Any = None
         self.ping_pong = 0
         self.publish_desktop_frames = True
         self._last_web_pub = 0.0
@@ -611,9 +625,11 @@ class CameraEngine:
     def _write_web_meta(self, payload: Dict[str, Any]) -> None:
         try:
             LIVE_BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp_meta = LIVE_BRIDGE_DIR / "live_web_meta.json.tmp"
+            meta_path = LIVE_BRIDGE_DIR / f"live_web_meta_{self.camera_id}.json"
+            tmp_meta = meta_path.with_suffix(".json.tmp")
+            payload["camera_id"] = self.camera_id
             tmp_meta.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp_meta, LIVE_WEB_META)
+            os.replace(tmp_meta, meta_path)
         except Exception:
             pass
 
@@ -643,7 +659,7 @@ class CameraEngine:
         latency_ms: int,
     ) -> None:
         now_ts = time.time()
-        # Веб-кадр не чаще 10 FPS — меньше CPU на JPEG.
+        # Веб-кадр каждой камеры хранится отдельно, потоки не перезаписывают друг друга.
         if now_ts - self._last_web_pub < 0.1:
             return
         self._last_web_pub = now_ts
@@ -655,13 +671,15 @@ class CameraEngine:
             h, w = drawn.shape[:2]
             ok, buf = cv2_mod.imencode(".jpg", drawn, [int(cv2_mod.IMWRITE_JPEG_QUALITY), 92])
             if ok:
-                tmp_jpg = LIVE_BRIDGE_DIR / "live_web.jpg.tmp"
+                frame_path = LIVE_BRIDGE_DIR / f"live_web_{self.camera_id}.jpg"
+                tmp_jpg = frame_path.with_suffix(".jpg.tmp")
                 tmp_jpg.write_bytes(buf.tobytes())
-                os.replace(tmp_jpg, LIVE_WEB_FRAME)
+                os.replace(tmp_jpg, frame_path)
             self._write_web_meta(
                 {
                     "active": True,
                     "source": "desktop_app",
+                    "camera_id": self.camera_id,
                     "camera_index": self.camera_index,
                     "camera_label": self.camera_label,
                     "frame_width": int(w),
@@ -677,26 +695,70 @@ class CameraEngine:
         except Exception:
             pass
 
-    def start(self, camera_index: int = 0, threshold_pct: int = 68, label: str = "") -> bool:
+    def start(
+        self,
+        camera_index: int = 0,
+        threshold_pct: int = 68,
+        label: str = "",
+        camera_id: int = 0,
+        source: Any = None,
+        resolution: Tuple[int, int] = (1280, 720),
+        target_fps: int = 10,
+    ) -> bool:
         if not _rec_det.CV2_OK:
-            emit({"event": "camera_error", "message": "OpenCV (cv2) ещё не установлен. Откройте «Система и БД» -> Установить пакеты."})
+            emit({"event": "camera_error", "camera_id": int(camera_id), "message": "OpenCV (cv2) ещё не установлен. Откройте «Система и БД» -> Установить пакеты."})
             return False
-        self.stop()
-        self.camera_index = int(camera_index)
+        if not self.stop():
+            emit({"event": "camera_error", "camera_id": int(camera_id), "message": "Предыдущая сессия камеры ещё завершается. Повторите запуск через несколько секунд."})
+            return False
+        self.camera_id = int(camera_id)
+        self.camera_source = camera_index if source is None else source
+        try:
+            self.camera_index = int(self.camera_source)
+        except (TypeError, ValueError):
+            self.camera_index = -1
         self.threshold_pct = int(threshold_pct)
-        self.camera_label = label.strip() or f"Камера #{self.camera_index}"
+        self.target_resolution = (max(320, int(resolution[0])), max(240, int(resolution[1])))
+        self.target_fps = max(1, min(15, int(target_fps)))
+        self.camera_label = label.strip() or f"Камера #{self.camera_index if self.camera_index >= 0 else self.camera_id}"
         self.running = True
-        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread = threading.Thread(target=self._loop, name=f"camera-{self.camera_id}", daemon=True)
         self.thread.start()
         return True
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
+        had_thread = self.thread is not None
         self.running = False
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=2.0)
-        self.thread = None
-        self._clear_web_state()
-        emit({"event": "camera_stopped"})
+        self.connected = False
+        # Serialize release with cap.read(): never release an OpenCV handle
+        # while its owning worker is inside the backend read call.
+        # A backend may block in cap.read(). Bound lock acquisition so
+        # the UI/worker command never hangs behind a disconnected device.
+        # If the read still owns the lock, it will observe running=False and
+        # release its own capture when it returns.
+        acquired = self.capture_lock.acquire(timeout=1.0)
+        if acquired:
+            try:
+                cap = self.capture
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    self.capture = None
+            finally:
+                self.capture_lock.release()
+        thread = self.thread
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
+        stopped = thread is None or not thread.is_alive()
+        if stopped:
+            self.thread = None
+            if self.publish_desktop_frames:
+                self._clear_web_state()
+            if had_thread:
+                emit({"event": "camera_worker_stopped", "camera_id": self.camera_id})
+        return stopped
 
     def _draw_label(self, img: Any, text: str, x: int, y: int, color_bgr: Tuple[int, int, int]) -> Any:
         cv2_mod = _rec_det.cv2
@@ -737,6 +799,12 @@ class CameraEngine:
         return img
 
     def _detect_and_recognize(self, frame: Any, force_log: bool = False) -> Tuple[Any, int, str, str, int, int]:
+        # Ограничиваем число одновременных тяжёлых ML-инференсов, не ограничивая
+        # число подключённых камер. У каждой камеры остаётся только свежий кадр.
+        with self.recognition_semaphore:
+            return self._detect_and_recognize_locked(frame, force_log)
+
+    def _detect_and_recognize_locked(self, frame: Any, force_log: bool = False) -> Tuple[Any, int, str, str, int, int]:
         cv2_mod = _rec_det.cv2
         t0 = time.perf_counter()
         drawn = frame.copy()
@@ -756,13 +824,13 @@ class CameraEngine:
         for (x, y, w, h) in process_boxes:
             crop = frame[y : y + h, x : x + w]
             portrait = make_portrait_crop(frame, (x, y, w, h))
-            live = _rec_det.liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=0, require_blink=False)
+            live = _rec_det.liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=self.camera_id, require_blink=False)
             if live.get("spoof_by_size") or not live.get("alive", True):
                 color = (40, 40, 255)
                 label = "Спуфинг"
                 matched_action = "Спуфинг"
                 matched_name = "Спуфинг"
-                if force_log or self.presence.should_record("__spoof__", is_unknown=True, force=False):
+                if force_log or self.presence.should_record(f"__spoof__:{self.camera_id}", is_unknown=True, force=False):
                     lat = max(1, int((time.perf_counter() - t0) * 1000))
                     entry = self.store.add_journal_entry(
                         name="Спуфинг",
@@ -770,7 +838,8 @@ class CameraEngine:
                         status="Спуфинг",
                         confidence_pct=0,
                         latency_ms=lat,
-                        camera_id=self.camera_label,
+                        camera_id=str(self.camera_id),
+                        camera_label=self.camera_label,
                         snapshot_bgr=portrait,
                     )
                     emit({"event": "journal_added", "entry": entry, "today_visits": self.store.today_visits_count(), "inside_count": self.store.inside_count()})
@@ -791,7 +860,7 @@ class CameraEngine:
                 action_to_show = str(person.get("last_action", ""))
                 is_now_inside = bool(person.get("is_inside", False))
 
-                if self.presence.should_record(matched_name, is_unknown=False, force=force_log):
+                if self.presence.should_record(f"person:{person['id']}", is_unknown=False, force=force_log):
                     lat = max(1, int((time.perf_counter() - t0) * 1000))
                     t_now = now_time()
                     action_status = self.store.record_person_pass(int(person["id"]), t_now)
@@ -803,7 +872,8 @@ class CameraEngine:
                         status=action_status,
                         confidence_pct=conf,
                         latency_ms=lat,
-                        camera_id=self.camera_label,
+                        camera_id=str(self.camera_id),
+                        camera_label=self.camera_label,
                         photo_path=str(person.get("photo_path", "")),
                         snapshot_bgr=portrait,
                         event_time=t_now,
@@ -832,7 +902,7 @@ class CameraEngine:
                 color = (68, 68, 239)
                 label = f"Неизвестный ({conf}%)" if conf > 0 else "Неизвестный"
                 matched_conf = max(matched_conf, conf)
-                if force_log or (len(faces) > 0 and self.presence.should_record("__unknown__", is_unknown=True, force=False)):
+                if force_log or (len(faces) > 0 and self.presence.should_record(f"__unknown__:{self.camera_id}", is_unknown=True, force=False)):
                     lat = max(1, int((time.perf_counter() - t0) * 1000))
                     entry = self.store.add_journal_entry(
                         name="Неизвестный посетитель",
@@ -840,7 +910,8 @@ class CameraEngine:
                         status="Неизвестный",
                         confidence_pct=conf,
                         latency_ms=lat,
-                        camera_id=self.camera_label,
+                        camera_id=str(self.camera_id),
+                        camera_label=self.camera_label,
                         snapshot_bgr=portrait,
                     )
                     emit(
@@ -865,31 +936,99 @@ class CameraEngine:
 
     def _loop(self) -> None:
         cv2_mod = _rec_det.cv2
-        backend = cv2_mod.CAP_DSHOW if os.name == "nt" else cv2_mod.CAP_ANY
-        cap = cv2_mod.VideoCapture(self.camera_index, backend)
-        if not cap.isOpened():
-            cap = cv2_mod.VideoCapture(self.camera_index)
-        if not cap.isOpened():
-            self.running = False
-            emit({"event": "camera_error", "message": f"Не удалось открыть камеру #{self.camera_index}. Проверьте подключение."})
+        is_local_index = isinstance(self.camera_source, int) or str(self.camera_source).strip().isdigit()
+        backend = cv2_mod.CAP_DSHOW if os.name == "nt" and is_local_index else cv2_mod.CAP_ANY
+        cap = None
+        attempt = 0
+        # Keep retrying while this camera worker is enabled. A camera that is
+        # powered on later must recover without requiring an operator restart.
+        while self.running:
+            cap = cv2_mod.VideoCapture(self.camera_source, backend)
+            if cap.isOpened():
+                break
+            try:
+                cap.release()
+            except Exception:
+                pass
+            attempt += 1
+            emit({"event": "camera_reconnecting", "camera_id": self.camera_id, "attempt": attempt})
+            time.sleep(min(2.0, 0.4 * attempt))
+        if not self.running or cap is None or not cap.isOpened():
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
             return
 
-        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
+        with self.capture_lock:
+            if not self.running:
+                cap.release()
+                return
+            self.capture = cap
+            self.connected = True
+        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, self.target_resolution[0])
+        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, self.target_resolution[1])
+        if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
+            try:
+                cap.set(cv2_mod.CAP_PROP_BUFFERSIZE, 1)
+            except Exception:
+                pass
         actual_w = int(cap.get(cv2_mod.CAP_PROP_FRAME_WIDTH) or 640)
         actual_h = int(cap.get(cv2_mod.CAP_PROP_FRAME_HEIGHT) or 480)
-        emit({"event": "camera_started", "camera_index": self.camera_index})
+        emit({"event": "camera_started", "camera_id": self.camera_id, "camera_index": self.camera_index, "camera_label": self.camera_label})
         emit_log(f"[Камера] {self.camera_label} запущена ({actual_w}x{actual_h}, порог {self.threshold_pct}%).")
 
         last_emit = 0.0
-        frame_interval = 0.1  # 10 FPS
+        read_failures = 0
+        frame_interval = 1.0 / float(self.target_fps)  # No unbounded queue; each camera keeps only the newest capture frame.
         while self.running:
             loop_started = time.perf_counter()
             try:
-                ok, frame = cap.read()
+                with self.capture_lock:
+                    if not self.running:
+                        break
+                    ok, frame = cap.read()
                 if not ok or frame is None:
-                    time.sleep(0.05)
+                    read_failures += 1
+                    if read_failures >= 10 and self.running:
+                        emit({"event": "camera_reconnecting", "camera_id": self.camera_id, "attempt": read_failures // 10})
+                        with self.capture_lock:
+                            if not self.running:
+                                break
+                            try:
+                                cap.release()
+                            except Exception:
+                                pass
+                            self.capture = None
+                            self.connected = False
+                        time.sleep(0.5)
+                        if not self.running:
+                            break
+                        cap = cv2_mod.VideoCapture(self.camera_source, backend)
+                        if not cap.isOpened():
+                            cap.release()
+                            time.sleep(1.0)
+                            continue
+                        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, self.target_resolution[0])
+                        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, self.target_resolution[1])
+                        if hasattr(cv2_mod, "CAP_PROP_BUFFERSIZE"):
+                            try:
+                                cap.set(cv2_mod.CAP_PROP_BUFFERSIZE, 1)
+                            except Exception:
+                                pass
+                        with self.capture_lock:
+                            if not self.running:
+                                cap.release()
+                                break
+                            self.capture = cap
+                            self.connected = True
+                        read_failures = 0
+                        emit({"event": "camera_reconnected", "camera_id": self.camera_id, "camera_label": self.camera_label})
+                    else:
+                        time.sleep(0.05)
                     continue
+                read_failures = 0
                 now_ts = time.time()
                 if now_ts - last_emit < frame_interval:
                     time.sleep(max(0.0, frame_interval - (now_ts - last_emit)))
@@ -899,25 +1038,14 @@ class CameraEngine:
                 drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
                 if self.publish_desktop_frames:
                     self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
-                    self.ping_pong ^= 1
-                    bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
-                    if write_bgr_to_bmp(drawn, bmp_path):
-                        emit(
-                            {
-                                "event": "frame",
-                                "path": str(bmp_path),
-                                "faces": faces_n,
-                                "matched_name": matched_name,
-                                "matched_action": matched_action,
-                                "confidence_pct": conf,
-                                "latency_ms": latency_ms,
-                                "camera_index": self.camera_index,
-                            }
-                        )
-                else:
+                self.ping_pong ^= 1
+                bmp_path = FRAME_DIR / f"frame_cam_{self.camera_id}_{self.ping_pong}.bmp"
+                if write_bgr_to_bmp(drawn, bmp_path):
                     emit(
                         {
                             "event": "frame",
+                            "path": str(bmp_path),
+                            "camera_id": self.camera_id,
                             "faces": faces_n,
                             "matched_name": matched_name,
                             "matched_action": matched_action,
@@ -934,9 +1062,16 @@ class CameraEngine:
             if leftover > 0:
                 time.sleep(leftover)
 
-        cap.release()
-        self._clear_web_state()
-        emit_log("[Камера] Поток веб-камеры остановлен.")
+        try:
+            cap.release()
+        except Exception:
+            pass
+        with self.capture_lock:
+            if self.capture is cap:
+                self.capture = None
+        if self.publish_desktop_frames:
+            self._clear_web_state()
+        emit_log(f"[Камера] Поток {self.camera_label} остановлен.")
 
     def snap_recognize(self) -> Dict[str, Any]:
         with self.frame_lock:
@@ -1016,31 +1151,28 @@ class CameraEngine:
 
 
 def install_python_deps_async(on_reloaded: Any = None) -> None:
-    """Устанавливает бинарные пакеты opencv-python, numpy, pillow, flask, psutil."""
+    """Устанавливает полный закреплённый runtime из корневого requirements.txt."""
 
     def _run() -> None:
         global CV2_OK, NP_OK, PIL_OK, Image, ImageDraw, ImageFont
         emit({"event": "install_started"})
-        emit_log(f"[Установка] Установка готовых пакетов через {sys.executable}...")
-        pkgs = ["opencv-python", "numpy", "pillow", "flask", "psutil"]
-        cmd = [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--prefer-binary",
-            "--only-binary=:all:",
-            "--disable-pip-version-check",
-            "--progress-bar",
-            "off",
-            *pkgs,
-        ]
+        requirements = REPO_ROOT / "requirements.txt"
+        if not requirements.is_file():
+            emit_log(f"[Установка] Не найден файл зависимостей: {requirements}")
+            emit({"event": "install_done", "ok": False})
+            return
+        emit_log(f"[Установка] Установка полного runtime из {requirements.name} через {sys.executable}...")
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PIP_PROGRESS_BAR"] = "off"
+        command = [
+            sys.executable, "-m", "pip", "install", "--prefer-binary",
+            "--disable-pip-version-check", "--progress-bar", "off",
+            "-r", str(requirements),
+        ]
         try:
             proc = subprocess.Popen(
-                cmd,
+                command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -1056,92 +1188,47 @@ def install_python_deps_async(on_reloaded: Any = None) -> None:
                     emit_log("[pip] " + clean)
             rc = proc.wait()
             if rc != 0:
-                emit_log("[Установка] Повтор без строгого binary-only фильтра...")
-                proc2 = subprocess.Popen(
-                    [sys.executable, "-m", "pip", "install", "--prefer-binary", "--disable-pip-version-check", "--progress-bar", "off", *pkgs],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    encoding="utf-8",
-                    errors="replace",
-                    env=env,
-                )
-                assert proc2.stdout is not None
-                for line in proc2.stdout:
-                    clean = line.strip()
-                    if clean:
-                        emit_log("[pip] " + clean)
-                rc = proc2.wait()
-
-            if rc == 0:
-                importlib.invalidate_caches()
-                CV2_OK, NP_OK = _rec_det.refresh_cv_runtime()
-                try:
-                    from PIL import Image as _Img, ImageDraw as _Draw, ImageFont as _Font  # type: ignore
-
-                    Image, ImageDraw, ImageFont = _Img, _Draw, _Font
-                    PIL_OK = True
-                except Exception:
-                    pass
-                if callable(on_reloaded):
-                    on_reloaded()
-                # Доустанавливаем SDK Yandex Cloud YDB с IAM/RSA-2048 зависимостями (ydb[yc], pyjwt, cryptography)
-                try:
-                    emit_log("[Установка] Установка драйвера Yandex Cloud YDB (ydb[yc] + pyjwt + cryptography)...")
-                    ydb_rc = subprocess.run(
-                        [
-                            sys.executable,
-                            "-m",
-                            "pip",
-                            "install",
-                            "--prefer-binary",
-                            "--disable-pip-version-check",
-                            "--progress-bar",
-                            "off",
-                            "ydb[yc]",
-                            "pyjwt",
-                            "cryptography",
-                        ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=180,
-                        check=False,
-                        env=env,
-                    ).returncode
-                    if ydb_rc != 0:
-                        subprocess.run(
-                            [
-                                sys.executable,
-                                "-m",
-                                "pip",
-                                "install",
-                                "--prefer-binary",
-                                "--disable-pip-version-check",
-                                "--progress-bar",
-                                "off",
-                                "ydb",
-                                "pyjwt",
-                                "cryptography",
-                            ],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=180,
-                            check=False,
-                            env=env,
-                        )
-                except Exception:
-                    pass
-                emit_log("[Установка] Готово! OpenCV + Flask + Psutil + Yandex YDB активны.")
-                emit({"event": "install_done", "ok": True})
-            else:
-                emit_log(f"[Установка] Ошибка pip (код {rc}).")
+                emit_log(f"[Установка] pip завершился с кодом {rc}.")
                 emit({"event": "install_done", "ok": False})
+                return
+
+            importlib.invalidate_caches()
+            CV2_OK, NP_OK = _rec_det.refresh_cv_runtime()
+            try:
+                from PIL import Image as _Img, ImageDraw as _Draw, ImageFont as _Font  # type: ignore
+                Image, ImageDraw, ImageFont = _Img, _Draw, _Font
+                PIL_OK = True
+            except Exception:
+                PIL_OK = False
+
+            # YDB SDK устанавливается только когда он выбран в конфигурации.
+            if get_config().db_backend in {"ydb", "yandex_ydb"}:
+                emit_log("[Установка] Установка Yandex Cloud YDB SDK...")
+                ydb_proc = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--prefer-binary",
+                     "--disable-pip-version-check", "--progress-bar", "off",
+                     "ydb[yc]", "pyjwt", "cryptography"],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                    timeout=240, check=False, env=env,
+                )
+                for line in (ydb_proc.stdout or "").splitlines():
+                    if line.strip():
+                        emit_log("[pip] " + line.strip())
+                if ydb_proc.returncode != 0:
+                    emit_log("[Установка] YDB SDK не установлен; проверьте сеть и конфигурацию YDB.")
+                    emit({"event": "install_done", "ok": False})
+                    return
+
+            if callable(on_reloaded):
+                on_reloaded()
+            emit_log("[Установка] Полный runtime Cerberus установлен и проверен.")
+            emit({"event": "install_done", "ok": True})
         except Exception as exc:
             emit_log(f"[Установка] Исключение: {exc}")
             emit({"event": "install_done", "ok": False})
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=_run, name="cerberus-dependency-installer", daemon=True).start()
 
 
 def ingest_web_inbox_once(
@@ -1190,7 +1277,8 @@ def ingest_web_inbox_once(
             status=str(raw.get("status") or "Снимок с сайта").strip()[:40],
             confidence_pct=max(0, min(100, int(raw.get("confidence_pct", 0) or 0))),
             latency_ms=max(0, int(raw.get("latency_ms", 0) or 0)),
-            camera_id=str(raw.get("camera_id") or "Веб-портал").strip()[:100],
+            camera_id=str(raw.get("camera_id") or "0").strip()[:100],
+            camera_label=str(raw.get("camera_label") or raw.get("camera_id") or "Веб-портал").strip()[:120],
             photo_path=safe_photo,
             event_time=str(raw.get("time") or "").strip() or None,
             event_date=str(raw.get("date") or "").strip() or None,
@@ -1226,8 +1314,113 @@ def main() -> None:
 
     detector = FaceDetectorHelper()
     store = DesktopStore(detector, shared_db)
-    camera = CameraEngine(store, detector)
-    _extra_cameras: Dict[int, CameraEngine] = {}
+    cpu_count = os.cpu_count() or 2
+    max_parallel_inference = max(1, min(3, cpu_count // 2))
+    recognition_semaphore = threading.Semaphore(max_parallel_inference)
+    # A person seen by multiple cameras must share one cooldown to avoid
+    # toggling their inside/outside state on every camera sighting.
+    shared_presence_tracker = PresenceTracker(person_cooldown_sec=12.0, unknown_cooldown_sec=20.0)
+    camera = CameraEngine(store, detector, recognition_semaphore, shared_presence_tracker)
+    camera_workers: Dict[int, CameraEngine] = {}
+
+    def _emit_camera_list() -> None:
+        items = []
+        for row in cam_registry.list_cameras():
+            item = dict(row)
+            worker = camera_workers.get(int(item["id"]))
+            item["running"] = bool(worker and worker.running and worker.connected)
+            item["connecting"] = bool(worker and worker.running and not worker.connected)
+            items.append(item)
+        emit({"event": "cameras_list", "items": items})
+
+    def _camera_source(value: Any) -> Any:
+        source = str(value if value is not None else "0").strip() or "0"
+        return int(source) if source.isdigit() else source
+
+    def _camera_runtime_profile(camera_count: int) -> Tuple[Tuple[int, int], int]:
+        # Адаптируем нагрузку по количеству потоков, не ограничивая их число.
+        if camera_count <= 4:
+            return (1280, 720), 10
+        if camera_count <= 12:
+            return (960, 540), 6
+        return (640, 360), 4
+
+    def _start_camera_row(
+        row: Dict[str, Any],
+        threshold: int,
+        resolution: Optional[Tuple[int, int]] = None,
+        target_fps: Optional[int] = None,
+    ) -> bool:
+        camera_id = int(row.get("id", 0))
+        existing = camera_workers.get(camera_id)
+        if existing and existing.running:
+            return True
+        if existing:
+            existing.stop()
+        source = _camera_source(row.get("source", "0"))
+        source_index = source if isinstance(source, int) else -1
+        profile_resolution, profile_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
+        profile_resolution = resolution or profile_resolution
+        profile_fps = target_fps or profile_fps
+        requested_resolution = str(row.get("resolution") or "1280x720").lower()
+        resolution_rank = {"640x360": 0, "960x540": 1, "1280x720": 2}
+        if requested_resolution not in resolution_rank:
+            requested_resolution = "1280x720"
+        profile_name = next((name for name in resolution_rank if resolution_rank[name] == min(resolution_rank[requested_resolution], resolution_rank.get(f"{profile_resolution[0]}x{profile_resolution[1]}", 0))), "640x360")
+        selected_resolution = tuple(int(part) for part in profile_name.split("x"))
+        selected_fps = min(max(1, int(row.get("fps", profile_fps) or profile_fps)), profile_fps)
+        selected_threshold = max(45, min(96, int(row.get("threshold_pct", threshold) or threshold)))
+        engine = CameraEngine(store, FaceDetectorHelper(), recognition_semaphore, shared_presence_tracker)
+        # Каждый поток публикует отдельный web bridge файл по своему camera_id.
+        engine.publish_desktop_frames = True
+        label = f"{row.get('name', f'Камера #{camera_id}')} · {row.get('zone', '')}".strip(" ·")
+        if not engine.start(
+            camera_index=source_index,
+            threshold_pct=selected_threshold,
+            label=label,
+            camera_id=camera_id,
+            source=source,
+            resolution=selected_resolution,
+            target_fps=selected_fps,
+        ):
+            return False
+        camera_workers[camera_id] = engine
+        return True
+
+    def _stop_camera_row(camera_id: int) -> None:
+        engine = camera_workers.pop(int(camera_id), None)
+        if engine is None:
+            return
+        was_primary = engine.publish_desktop_frames
+        engine.stop()
+        if was_primary:
+            replacement = next((w for w in camera_workers.values() if w.running), None)
+            if replacement is not None:
+                replacement.publish_desktop_frames = True
+
+    def _start_all_cameras(threshold: int, fallback_index: int = 0) -> None:
+        rows = [row for row in cam_registry.list_cameras() if bool(row.get("active", True))]
+        if not rows:
+            rows = [{
+                "id": 0, "name": f"Камера #{fallback_index}", "zone": "Локальная",
+                "source": str(fallback_index), "active": True,
+            }]
+        resolution, target_fps = _camera_runtime_profile(len(rows))
+        for row in rows:
+            _start_camera_row(row, threshold, resolution, target_fps)
+        _emit_camera_list()
+
+    def _stop_all_cameras() -> None:
+        for camera_id in list(camera_workers):
+            _stop_camera_row(camera_id)
+        emit({"event": "camera_stopped"})
+        _emit_camera_list()
+
+    def _primary_camera() -> CameraEngine:
+        for worker in camera_workers.values():
+            if worker.running:
+                return worker
+        return camera
 
     def send_status() -> None:
         web_st = web_ctrl.status()
@@ -1251,7 +1444,7 @@ def main() -> None:
                 "cv2_ok": _rec_det.CV2_OK,
                 "ml_ok": ML_OK,
                 "ml_module": ML_MODULE_NAME,
-                "camera_running": camera.running,
+                "camera_running": any(worker.running for worker in camera_workers.values()),
                 "people_count": len(store.public_people()),
                 "inside_count": store.inside_count(),
                 "today_visits": store.today_visits_count(),
@@ -1275,13 +1468,13 @@ def main() -> None:
 
     def send_control_plane_lists() -> None:
         emit({"event": "accounts_list", "items": shared_db.list_users()})
-        emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+        _emit_camera_list()
         emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
         emit({"event": "vault_status", "data": vault.get_masked_status()})
         emit({"event": "backups_list", "items": list_local_backups(BACKUP_DIR)})
 
     emit_log(
-        f"[Control Plane v5.0] Готов! Python {sys.version.split()[0]} | OpenCV: {'ДА' if _rec_det.CV2_OK else 'НЕТ'} | БД: {cfg.db_backend.upper()}"
+        f"[Control Plane v5.0.0] Готов! Python {sys.version.split()[0]} | OpenCV: {'ДА' if _rec_det.CV2_OK else 'НЕТ'} | БД: {cfg.db_backend.upper()}"
     )
     ingest_web_inbox_once(store)
 
@@ -1374,7 +1567,7 @@ def main() -> None:
             emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
         elif cmd == "list_cameras":
-            emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+            _emit_camera_list()
 
         elif cmd == "list_audit":
             emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
@@ -1383,8 +1576,15 @@ def main() -> None:
             emit({"event": "vault_status", "data": vault.get_masked_status()})
 
         elif cmd == "set_threshold":
-            camera.threshold_pct = max(45, min(96, int(req.get("threshold_pct", 68))))
-            emit_log(f"[ML] Порог совпадения изменён на {camera.threshold_pct}%.")
+            threshold = max(45, min(96, int(req.get("threshold_pct", 68))))
+            for row in cam_registry.list_cameras():
+                shared_db.update_camera_settings(int(row["id"]), threshold_pct=threshold)
+                worker = camera_workers.get(int(row["id"]))
+                if worker:
+                    worker.threshold_pct = threshold
+            camera.threshold_pct = threshold
+            _emit_camera_list()
+            emit_log(f"[ML] Общий порог совпадения изменён на {threshold}%.")
 
         # --- 1. Веб-сервер Data Plane (вкл/выкл 1 кнопкой) ---
         elif cmd == "web_toggle":
@@ -1516,6 +1716,19 @@ def main() -> None:
                 emit({"event": "toast", "kind": "error", "message": str(exc)})
             emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
+        elif cmd == "decline_account":
+            uid = int(req.get("id", 0))
+            try:
+                updated = shared_db.decline_user(uid)
+            except ValueError as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+                updated = None
+            if updated:
+                shared_db.log_admin_action("local-admin@control-plane", f"Отклонил заявку {updated['email']}", "bi-person-x", "warning")
+                emit({"event": "toast", "kind": "info", "message": f"Заявка {updated['email']} отклонена; пользователь сможет подать её повторно."})
+            emit({"event": "accounts_list", "items": shared_db.list_users()})
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+
         elif cmd == "block_account":
             uid = int(req.get("id", 0))
             updated = shared_db.block_user(uid)
@@ -1543,15 +1756,16 @@ def main() -> None:
                 source=str(req.get("source", "0")),
             )
             shared_db.log_admin_action("local-admin@control-plane", f"Добавил камеру: {cam['name']} ({cam['zone']})", "bi-camera-video", "success")
-            emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+            _emit_camera_list()
             emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             emit({"event": "toast", "kind": "success", "message": f"Камера добавлена: {cam['name']}"})
 
         elif cmd == "delete_camera":
             cid = int(req.get("id", 0))
+            _stop_camera_row(cid)
             if cam_registry.delete_camera(cid):
                 shared_db.log_admin_action("local-admin@control-plane", f"Удалил камеру ID={cid}", "bi-camera-video-off", "warning")
-                emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
+                _emit_camera_list()
                 emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
                 emit({"event": "toast", "kind": "info", "message": f"Камера #{cid} удалена"})
 
@@ -1725,9 +1939,9 @@ def main() -> None:
             descs: List[List[float]] = []
             note = "Человек добавлен в базу."
             if from_camera:
-                photo_path, descs, note = camera.capture_face_for_enrollment(cam_idx)
+                photo_path, descs, note = _primary_camera().capture_face_for_enrollment(cam_idx)
             elif photo_path:
-                photo_path, descs = camera.extract_from_photo_file(photo_path)
+                photo_path, descs = _primary_camera().extract_from_photo_file(photo_path)
                 note = "Человек добавлен с фото (ML обучен)." if descs else "Человек добавлен с фото."
 
             store.add_person(name=name, group=group, photo_path=photo_path, descriptors=descs)
@@ -1755,47 +1969,87 @@ def main() -> None:
         elif cmd == "start_camera":
             cam_idx = int(req.get("camera_index", 0))
             thr = int(req.get("threshold_pct", 68))
-            cams = cam_registry.list_cameras()
-            matched_cam = next((c for c in cams if str(c.get("source")) == str(cam_idx)), None)
-            lbl = f"{matched_cam['name']} · {matched_cam['zone']}" if matched_cam else f"Камера #{cam_idx}"
-            camera.publish_desktop_frames = True
-            camera.start(camera_index=cam_idx, threshold_pct=thr, label=lbl)
+            _start_all_cameras(thr, cam_idx)
+            shared_db.log_admin_action("local-admin@control-plane", "Запустил все активные камеры", "bi-camera-video", "success")
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+            send_status()
+
+        elif cmd == "connect_camera":
+            camera_id = int(req.get("id", 0))
+            row = next((item for item in cam_registry.list_cameras() if int(item["id"]) == camera_id), None)
+            if row is None:
+                emit({"event": "toast", "kind": "error", "message": "Камера не найдена в реестре."})
+            else:
+                resolution, target_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
+                ok = _start_camera_row(row, int(req.get("threshold_pct", 68)), resolution, target_fps)
+                if ok:
+                    shared_db.log_admin_action("local-admin@control-plane", f"Подключил камеру «{row['name']}»", "bi-camera-video", "success")
+                emit({"event": "toast", "kind": "success" if ok else "error", "message": f"Камера {row['name']}: {'подключена' if ok else 'ошибка запуска'}."})
+            _emit_camera_list()
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+            send_status()
+
+        elif cmd == "disconnect_camera":
+            camera_id = int(req.get("id", 0))
+            row = next((item for item in cam_registry.list_cameras() if int(item["id"]) == camera_id), None)
+            was_running = camera_id in camera_workers
+            _stop_camera_row(camera_id)
+            if was_running and row:
+                shared_db.log_admin_action("local-admin@control-plane", f"Отключил камеру «{row['name']}»", "bi-camera-video-off", "warning")
+            _emit_camera_list()
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+            send_status()
+
+        elif cmd == "update_camera_settings":
+            camera_id = int(req.get("id", 0))
+            try:
+                updated = shared_db.update_camera_settings(
+                    camera_id,
+                    threshold_pct=int(req.get("threshold_pct", 68)),
+                    fps=int(req.get("fps", 10)),
+                    resolution=str(req.get("resolution", "1280x720")),
+                )
+                if updated is None:
+                    raise ValueError("Камера не найдена.")
+                if camera_id in camera_workers:
+                    _stop_camera_row(camera_id)
+                    resolution, target_fps = _camera_runtime_profile(max(1, len(camera_workers) + 1))
+                    _start_camera_row(updated, updated["threshold_pct"], resolution, target_fps)
+                shared_db.log_admin_action("local-admin@control-plane", f"Изменил настройки камеры «{updated['name']}»", "bi-sliders", "primary")
+                _emit_camera_list()
+                emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+                emit({"event": "toast", "kind": "success", "message": f"Настройки камеры «{updated['name']}» сохранены."})
+            except (ValueError, TypeError) as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
             send_status()
 
         elif cmd == "scan_cameras":
             from modules.cameras.manager import probe_local_cameras
 
             thr = int(req.get("threshold_pct", camera.threshold_pct or 68))
-            max_index = int(req.get("max_index", 6))
+            max_index = max(0, min(64, int(req.get("max_index", 16))))
             found = probe_local_cameras(max_index)
+            existing_sources = {str(item.get("source", "")).strip() for item in cam_registry.list_cameras()}
+            for index in found:
+                if str(index) not in existing_sources:
+                    cam_registry.add_camera(f"Камера #{index}", "Автообнаружение", str(index))
             if not found:
-                emit({"event": "toast", "kind": "warning", "message": "Локальные камеры не найдены (0..%s)." % max_index})
-                emit({"event": "cameras_scan", "indices": []})
+                emit({"event": "toast", "kind": "warning", "message": f"Локальные камеры не найдены (0..{max_index})."})
             else:
-                primary = found[0]
-                camera.publish_desktop_frames = True
-                camera.start(camera_index=primary, threshold_pct=thr, label=f"Камера #{primary}")
-                for extra in list(_extra_cameras.values()):
-                    extra.stop()
-                _extra_cameras.clear()
-                for idx in found[1:]:
-                    eng = CameraEngine(store, detector)
-                    eng.publish_desktop_frames = False
-                    eng.start(camera_index=idx, threshold_pct=thr, label=f"Камера #{idx}")
-                    _extra_cameras[idx] = eng
-                emit({"event": "cameras_scan", "indices": found, "primary": primary})
-                emit({"event": "toast", "kind": "success", "message": f"Камеры в отдельных потоках: {found}"})
+                _start_all_cameras(thr, found[0])
+                emit({"event": "cameras_scan", "indices": found})
+                emit({"event": "toast", "kind": "success", "message": f"Обнаружено камер: {len(found)}. Все зарегистрированные источники запускаются независимо."})
+            _emit_camera_list()
             send_status()
 
         elif cmd == "stop_camera":
-            camera.stop()
-            for extra in list(_extra_cameras.values()):
-                extra.stop()
-            _extra_cameras.clear()
+            _stop_all_cameras()
+            shared_db.log_admin_action("local-admin@control-plane", "Остановил все камеры", "bi-camera-video-off", "warning")
+            emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
             send_status()
 
         elif cmd == "snap_recognize":
-            res = camera.snap_recognize()
+            res = _primary_camera().snap_recognize()
             if res.get("ok"):
                 emit({"event": "journal_list", "items": store.public_journal()})
                 emit({"event": "people_list", "items": store.public_people()})
@@ -1836,11 +2090,11 @@ def main() -> None:
             install_python_deps_async(on_reloaded=_after_install)
 
         elif cmd == "quit":
-            camera.stop()
+            _stop_all_cameras()
             web_ctrl.shutdown_on_app_exit()
             break
 
-    camera.stop()
+    _stop_all_cameras()
     web_ctrl.shutdown_on_app_exit()
 
 

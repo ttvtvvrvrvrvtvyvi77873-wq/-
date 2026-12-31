@@ -113,22 +113,14 @@ class MLService:
         # 1. Загружаем базу векторов лиц (зашифрованную, если задан AES-ключ, иначе JSON)
         self.faces_db = self._load_faces_db()
 
-        # 2. Регистрируем камеры по умолчанию (совпадают с выпадающим списком в camera.html)
+        # 2. Реестр камер синхронизируется с Control Plane; фиктивных камер нет.
         self.registry = CameraRegistry()
-        self.registry.register_camera(
-            CameraConfig(camera_id="cam-1", location="Главный вход (USB 2.0)", zone="entrance", priority=1)
-        )
-        self.registry.register_camera(
-            CameraConfig(camera_id="cam-2", location="Коридор (встроенная)", zone="hall", priority=1)
-        )
-        self.registry.register_camera(
-            CameraConfig(camera_id="cam-3", location="Офис / Аудитория 101", zone="office", priority=1)
-        )
+        self._camera_sync_lock = threading.Lock()
+        self._sync_camera_registry()
 
-        # 3. Топология переходов камер (cam-1 <-> cam-2 <-> cam-3) для Re-ID и аномалий
+        # 3. Топология не содержит зашитых маршрутов: её можно расширять отдельно
+        # по конфигурации площадки, не предполагая фиксированное число камер.
         self.spatial = SpatialModel()
-        self.spatial.add_edge("cam-1", "cam-2", avg_travel_sec=20.0, min_travel_sec=2.0)
-        self.spatial.add_edge("cam-2", "cam-3", avg_travel_sec=25.0, min_travel_sec=2.0)
 
         self.health = CameraHealthMonitor(self.registry, self.spatial)
         self.sessions = SessionTracker(self.registry, self.spatial, DeduplicationEngine(window_sec=30.0))
@@ -153,6 +145,52 @@ class MLService:
 
         # Последние 50 событий камеры для живой ленты в `camera.html`
         self.recent_camera_events: List[Dict[str, Any]] = []
+
+    def _sync_camera_registry(self) -> None:
+        with self._camera_sync_lock:
+            configured = self.db.list_cameras()
+            desired: set[str] = set()
+            for row in configured:
+                camera_id = str(row.get("id", "")).strip()
+                if not camera_id:
+                    continue
+                desired.add(camera_id)
+                existing = self.registry.get_camera(camera_id)
+                db_active = bool(row.get("active", True))
+                threshold_pct = max(45, min(96, int(row.get("threshold_pct", 68) or 68)))
+                fps = max(1, min(15, int(row.get("fps", 10) or 10)))
+                resolution_text = str(row.get("resolution") or "1280x720")
+                try:
+                    resolution = tuple(int(part) for part in resolution_text.split("x", 1))
+                    if len(resolution) != 2:
+                        raise ValueError("invalid resolution")
+                except (TypeError, ValueError):
+                    resolution = (1280, 720)
+                if existing is not None:
+                    existing.location = str(row.get("name") or f"Камера {camera_id}")
+                    existing.zone = str(row.get("zone") or "default")
+                    existing.stream_url = str(row.get("source") or "")
+                    existing.threshold_pct = threshold_pct
+                    existing.fps = fps
+                    existing.resolution = resolution
+                    existing.is_active = db_active
+                    self.registry.register_camera(existing)
+                else:
+                    self.registry.register_camera(
+                        CameraConfig(
+                            camera_id=camera_id,
+                            location=str(row.get("name") or f"Камера {camera_id}"),
+                            zone=str(row.get("zone") or "default"),
+                            is_active=db_active,
+                            stream_url=str(row.get("source") or ""),
+                            threshold_pct=threshold_pct,
+                            fps=fps,
+                            resolution=resolution,
+                        )
+                    )
+            for existing in self.registry.list_cameras():
+                if existing.camera_id not in desired:
+                    self.registry.unregister_camera(existing.camera_id)
 
     def _load_faces_db(self) -> Dict[str, Any]:
         path = self.config.faces_db_path
@@ -186,7 +224,7 @@ class MLService:
         notes: str = "",
         aliases: Optional[Sequence[str]] = None,
         active: bool = True,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
     ) -> Dict[str, Any]:
         """
         Добавляет нового человека сразу в ДВА места:
@@ -227,7 +265,7 @@ class MLService:
         name: str,
         frame: np.ndarray,
         ttl_hours: float = 24.0,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
     ) -> Dict[str, Any]:
         """Регистрирует временного гостя с автоматическим истечением пропуска (TTL)."""
         ml_res = create_temp_guest(name, frame, self.faces_db, ttl_hours=ttl_hours, camera_id=camera_id)
@@ -265,7 +303,7 @@ class MLService:
     def recognize_frame(
         self,
         frame: np.ndarray,
-        camera_id: str = "cam-1",
+        camera_id: str = "0",
         with_extras: bool = False,
     ) -> Dict[str, Any]:
         """
@@ -276,16 +314,24 @@ class MLService:
         3. Если человек найден -> отмечает посещение в SQL-таблице `attendance` и создаёт
            уведомление при опоздании. Если лицо неизвестно -> создаёт уведомление тревоги.
         """
+        self._sync_camera_registry()
+        self.health.heartbeat(str(camera_id))
         settings = self.db.get_all_settings()
         rec_cfg = settings.get("recognition", {})
         templates = settings.get("notification_templates", {})
 
+        camera_config = self.registry.get_camera(str(camera_id))
+        threshold_override = (
+            float(camera_config.threshold_pct) / 100.0
+            if camera_config is not None else None
+        )
         reid_out = self.reid.process_frame(
             frame,
             camera_id=camera_id,
             database=self.faces_db,
             model_name=str(rec_cfg.get("model_name", "ArcFace")),
-            use_adaptive_threshold=True,
+            use_adaptive_threshold=threshold_override is None,
+            threshold_override=threshold_override,
         )
         if reid_out.get("status") == "rate_limited":
             return reid_out
@@ -406,9 +452,11 @@ class MLService:
 
     # Вспомогательные выходы для контрактов фронта и бэкенда
     def get_reid_map(self) -> Dict[str, Any]:
+        self._sync_camera_registry()
         return build_reid_map_payload(self.registry, self.spatial, self.sessions)
 
     def get_cameras_grid(self) -> Dict[str, Any]:
+        self._sync_camera_registry()
         return build_multicam_grid_payload(self.registry, self.health)
 
     def get_audit_table(self) -> Dict[str, Any]:

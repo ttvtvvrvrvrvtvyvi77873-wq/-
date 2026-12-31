@@ -10,11 +10,7 @@
   2. **Data Plane (этот Flask-сервер + `frontend/`)**:
      Удалённый браузерный портал для сотрудников. На сайте НЕТ инфраструктурных кнопок
      и НЕТ административных API-мутаций (они заблокированы с кодом 403 Control Plane Only).
-     Каждый сотрудник видит строго свой объём данных по роли RBAC:
-       - `manager`  (Начальник)  -> Дашборд, Аналитика, Отчёты, Уведомления, Профиль.
-       - `security` (Охранник)   -> Камеры, Журнал проходов, База людей (только чтение), Уведомления.
-       - `employee` (Сотрудник)  -> Только СВОИ проходы и опоздания + смена СВОЕГО пароля.
-       - `staff`    (Персонал)   -> Только статус сегодня «Вовремя / Опоздал(а)» + смена СВОЕГО пароля.
+     Доступ к функциям определяется исключительно назначенными разрешениями RBAC; названия ролей не имеют привилегированного смысла.
 """
 
 from __future__ import annotations
@@ -712,10 +708,17 @@ def create_app(
         last_name = str(payload.get("last_name", "")).strip()
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
-        requested_role = str(payload.get("requested_role", "")).strip().lower()
-        known = {r["name"] for r in database.list_roles()}
-        if requested_role not in known:
-            return jsonify({"error": "Такой роли нет. Выберите роль из списка.", "roles": sorted(known)}), 400
+        requested_role = str(payload.get("requested_role", "")).strip()
+        requested_permissions = payload.get("requested_permissions", [])
+        if not isinstance(requested_permissions, list) or len(requested_permissions) > 64:
+            return jsonify({"error": "Некорректный список запрашиваемых разрешений."}), 400
+        allowed_permissions = {item["code"] for item in database.list_permissions()}
+        requested_permissions = list(dict.fromkeys(str(x).strip() for x in requested_permissions if str(x).strip()))
+        unknown_permissions = sorted(set(requested_permissions) - allowed_permissions)
+        if unknown_permissions:
+            return jsonify({"error": "Неизвестные разрешения в заявке.", "unknown": unknown_permissions}), 400
+        if len(requested_role) > 80:
+            return jsonify({"error": "Название желаемой роли слишком длинное."}), 400
 
         if not first_name:
             return jsonify({"error": "Укажите ваше имя"}), 400
@@ -731,6 +734,7 @@ def create_app(
                 email=email,
                 password=password,
                 requested_role=requested_role,
+                requested_permissions=requested_permissions,
                 phone=str(payload.get("phone", "")),
                 linked_person_name="",
             )
@@ -739,7 +743,7 @@ def create_app(
 
         database.log_admin_action(
             email,
-            f"Заявка на доступ к сайту (желаемая роль: {requested_role}) — ожидает подтверждения в Cerberus.exe",
+            f"Заявка на доступ к сайту (желаемая роль: {requested_role or 'не указана'}) — ожидает подтверждения в Control Plane",
             "bi-person-plus",
             "warning",
         )
@@ -772,6 +776,14 @@ def create_app(
             database.record_login_failure(email, client_ip)
         else:
             database.clear_login_failures(email, client_ip)
+        # A local Control Plane account intentionally has no Data Plane role.
+        # It must never acquire a web session merely because its account is approved.
+        if user is not None and str(user.get("account_status", "")).lower() == "approved" and not str(user.get("role") or "").strip():
+            return jsonify({
+                "error": "Эта учётная запись предназначена только для локального Control Plane.",
+                "code": "control_plane_only",
+                "control_plane_only": True,
+            }), 403
         ok, err_msg, code = assert_account_can_login(user)
         if not ok or user is None:
             status_val = str(user.get("account_status", "")).strip().lower() if user else ""
@@ -914,10 +926,27 @@ def create_app(
         os.environ.get("FACEACCESS_DESKTOP_DATA_DIR") or str(_ROOT / "desktop_data")
     ).resolve()
     live_bridge_dir = (desktop_data_dir / "live_bridge").resolve()
-    live_web_frame_path = live_bridge_dir / "live_web.jpg"
-    live_web_meta_path = live_bridge_dir / "live_web_meta.json"
+    def _desktop_live_paths(camera_id: str) -> tuple[Path, Path]:
+        safe_id = "".join(ch for ch in str(camera_id or "0") if ch.isalnum() or ch in "_-") or "0"
+        return (
+            live_bridge_dir / f"live_web_{safe_id}.jpg",
+            live_bridge_dir / f"live_web_meta_{safe_id}.json",
+        )
     journal_photos_dir = (desktop_data_dir / "journal_photos").resolve()
     web_inbox_dir = (desktop_data_dir / "web_inbox").resolve()
+    def _resolve_requested_camera_id(raw_id: Any) -> Optional[str]:
+        configured = database.list_cameras()
+        if not configured:
+            return "0"
+        requested = str(raw_id or "").strip()
+        if not requested:
+            return str(configured[0]["id"])
+        for cam in configured:
+            camera_id = str(cam["id"])
+            if requested in {camera_id, str(cam.get("name", "")).strip(), f"cam-{camera_id}"}:
+                return camera_id
+        return None
+
     _web_snap_lock = threading.Lock()
     _web_snap_seq = 0
     _web_snap_last_by_key: Dict[str, float] = {}
@@ -1064,7 +1093,9 @@ def create_app(
         if frame is None:
             return jsonify({"error": "Не передано изображение (`image` или `image_base64`)"}), 400
         payload = request.get_json(silent=True) or {}
-        camera_id = str(request.form.get("camera_id") or payload.get("camera_id") or "cam-1").strip()
+        camera_id = _resolve_requested_camera_id(request.form.get("camera_id") or payload.get("camera_id"))
+        if camera_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         with_extras = str(request.form.get("with_extras") or payload.get("with_extras") or "false").lower() in {
             "1",
             "true",
@@ -1095,7 +1126,9 @@ def create_app(
         def __init__(self) -> None:
             self._lock = threading.Lock()
             self._running = False
+            self._stop_requested = threading.Event()
             self._thread: Optional[threading.Thread] = None
+            self._capture: Any = None
             self._latest_jpeg: Optional[bytes] = None
             self._latest_ts: float = 0.0
             self._frame_seq: int = 0
@@ -1105,28 +1138,31 @@ def create_app(
             self._camera_source: str = "0"
             self._last_error: str = ""
 
-        def read_desktop_meta(self) -> Optional[Dict[str, Any]]:
+        def read_desktop_meta(self, requested_id: str = "0") -> Optional[Dict[str, Any]]:
+            frame_path, meta_path = _desktop_live_paths(requested_id)
             try:
-                if not live_web_meta_path.exists():
+                if not meta_path.exists():
                     return None
-                meta = json.loads(live_web_meta_path.read_text(encoding="utf-8"))
-                if not isinstance(meta, dict):
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict) or str(meta.get("camera_id", requested_id)) != str(requested_id):
                     return None
                 age = time.time() - float(meta.get("updated_at", 0.0))
-                if meta.get("active") and age < 5.0 and live_web_frame_path.exists():
+                if meta.get("active") and age < 5.0 and frame_path.exists():
                     meta["age_sec"] = round(max(0.0, age), 2)
                     return meta
             except Exception:
                 pass
             return None
 
-        def get_state(self) -> Dict[str, Any]:
+        def get_state(self, requested_id: str = "0") -> Dict[str, Any]:
             configured = database.list_cameras()
-            desktop = self.read_desktop_meta()
+            frame_path, _ = _desktop_live_paths(requested_id)
+            desktop = self.read_desktop_meta(requested_id)
             if desktop is not None:
                 return {
                     "active": True,
                     "source": "desktop_app",
+                    "camera_id": str(requested_id),
                     "camera_index": desktop.get("camera_index", 0),
                     "camera_label": desktop.get("camera_label") or "Камера Cerberus.exe",
                     "frame_width": int(desktop.get("frame_width", 1280) or 1280),
@@ -1136,11 +1172,12 @@ def create_app(
                     "matched_action": str(desktop.get("matched_action", "")),
                     "confidence_pct": int(desktop.get("confidence_pct", 0)),
                     "latency_ms": int(desktop.get("latency_ms", 0)),
-                    "has_frame": live_web_frame_path.exists(),
+                    "has_frame": frame_path.exists(),
                     "configured_cameras": configured,
                 }
             with self._lock:
-                srv_active = self._running
+                thread_active = self._thread is not None and self._thread.is_alive()
+                srv_active = self._running or thread_active
                 has_jpeg = self._latest_jpeg is not None and (time.time() - self._latest_ts < 5.0)
                 lbl = self._camera_label or "Серверная камера"
                 err = self._last_error
@@ -1163,24 +1200,25 @@ def create_app(
                 "configured_cameras": configured,
             }
 
-        def get_latest_jpeg(self) -> Optional[bytes]:
-            jpeg_bytes, _, _ = self.get_latest_jpeg_with_etag("")
+        def get_latest_jpeg(self, requested_id: str = "0") -> Optional[bytes]:
+            jpeg_bytes, _, _ = self.get_latest_jpeg_with_etag("", requested_id)
             return jpeg_bytes
 
-        def get_latest_jpeg_with_etag(self, client_etag: str = "") -> tuple[Optional[bytes], str, bool]:
+        def get_latest_jpeg_with_etag(self, client_etag: str = "", requested_id: str = "0") -> tuple[Optional[bytes], str, bool]:
             """
             Возвращает `(jpeg_bytes, etag, not_modified)`.
             Если кадр не менялся с прошлого запроса (`If-None-Match == etag`),
             возвращает `(None, etag, True)` без повторного чтения и передачи байтов!
             """
             clean_client = str(client_etag or "").strip()
-            if self.read_desktop_meta() is not None:
+            frame_path, _ = _desktop_live_paths(requested_id)
+            if self.read_desktop_meta(requested_id) is not None:
                 try:
-                    st = live_web_frame_path.stat()
+                    st = frame_path.stat()
                     etag = f'"{st.st_mtime_ns}-{st.st_size}"'
                     if clean_client and clean_client == etag:
                         return None, etag, True
-                    return live_web_frame_path.read_bytes(), etag, False
+                    return frame_path.read_bytes(), etag, False
                 except Exception:
                     return None, "", False
             with self._lock:
@@ -1208,15 +1246,12 @@ def create_app(
                     lbl = f"{cam.get('name', 'Камера')} ({cam.get('zone', 'Проходная')})"
                     return src, lbl
             if configured:
-                first = configured[0]
-                src = str(first.get("source", "0")).strip() or "0"
-                lbl = f"{first.get('name', 'Камера')} ({first.get('zone', 'Проходная')})"
-                return src, lbl
-            return "0", "Камера #0 (Главный вход)"
+                return "", ""
+            return "0", "Камера #0"
 
         def start(self, requested_id: str = "") -> Dict[str, Any]:
             # Если Cerberus.exe уже транслирует камеру — подключаемся к его потоку, не ломая DirectShow!
-            desktop = self.read_desktop_meta()
+            desktop = self.read_desktop_meta(requested_id)
             if desktop is not None:
                 return {
                     "ok": True,
@@ -1227,7 +1262,15 @@ def create_app(
                 }
 
             src, lbl = self._resolve_allowed_camera(requested_id)
-            self.stop()
+            if not src:
+                return {"ok": False, "active": False, "source": "unavailable", "message": "Камера не найдена в Control Plane."}
+            if not self.stop():
+                return {
+                    "ok": False,
+                    "active": False,
+                    "source": "stopping",
+                    "message": "Предыдущая сессия камеры ещё завершает чтение. Повторите запуск через несколько секунд.",
+                }
 
             try:
                 import cv2  # type: ignore
@@ -1254,13 +1297,22 @@ def create_app(
                     "message": f"Камера «{lbl}» не запущена. Включите её в Cerberus.exe — видеопоток появится здесь автоматически.",
                 }
 
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-            cap.set(cv2.CAP_PROP_FPS, 30)
+            camera_count = max(1, len(database.list_cameras()))
+            target_w, target_h = (1280, 720) if camera_count <= 4 else ((960, 540) if camera_count <= 12 else (640, 360))
+            target_fps = 10 if camera_count <= 4 else (6 if camera_count <= 12 else 4)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, target_w)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, target_h)
+            cap.set(cv2.CAP_PROP_FPS, target_fps)
+            if hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
+                try:
+                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                except Exception:
+                    pass
             actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
             actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
 
             with self._lock:
+                self._stop_requested.clear()
                 self._running = True
                 self._camera_source = src
                 self._camera_label = lbl
@@ -1272,12 +1324,17 @@ def create_app(
                 try:
                     while True:
                         with self._lock:
-                            if not self._running:
+                            if not self._running or self._stop_requested.is_set():
                                 break
                         # Если админ запустил камеру в Cerberus.exe — уступаем устройство ему
-                        if self.read_desktop_meta() is not None:
+                        if self.read_desktop_meta(requested_id) is not None:
                             break
-                        ok, frame = cap.read()
+                        with self._lock:
+                            if not self._running:
+                                break
+                            ok, frame = cap.read()
+                        if self._stop_requested.is_set():
+                            break
                         if not ok or frame is None:
                             time.sleep(0.03)
                             continue
@@ -1290,13 +1347,22 @@ def create_app(
                                 self._frame_height, self._frame_width = frame.shape[:2]
                         time.sleep(0.03)
                 finally:
-                    cap.release()
                     with self._lock:
-                        self._running = False
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        # An older capture session must never clear the state
+                        # of a newer session started after stop/restart.
+                        if self._capture is cap:
+                            self._capture = None
+                            self._running = False
 
             t = threading.Thread(target=_capture_loop, daemon=True)
             with self._lock:
+                self._capture = cap
                 self._thread = t
+                self._running = True
             t.start()
             return {
                 "ok": True,
@@ -1306,26 +1372,74 @@ def create_app(
                 "message": f"Запущен серверный HD-видеопоток: {lbl}",
             }
 
-        def stop(self) -> None:
-            with self._lock:
+        def stop(self) -> bool:
+            # The capture loop holds this lock only while calling cap.read().
+            # Bound the wait and never start a replacement session while the
+            # previous thread may still own the old capture.
+            self._stop_requested.set()
+            acquired = self._lock.acquire(timeout=1.0)
+            if not acquired:
+                # Do not publish an idle state while the worker still owns the
+                # capture lock. The event asks it to exit as soon as read() returns.
+                t = self._thread
+                if t is not None and t.is_alive() and t is not threading.current_thread():
+                    t.join(timeout=5.0)
+                stopped = t is None or not t.is_alive()
+                if stopped:
+                    with self._lock:
+                        if self._thread is t:
+                            self._thread = None
+                            self._running = False
+                return stopped
+            try:
                 self._running = False
                 t = self._thread
-                self._thread = None
-            if t is not None and t.is_alive():
-                t.join(timeout=1.5)
+                cap = self._capture
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    self._capture = None
+            finally:
+                self._lock.release()
+            if t is not None and t.is_alive() and t is not threading.current_thread():
+                t.join(timeout=5.0)
+            stopped = t is None or not t.is_alive()
+            if stopped:
+                with self._lock:
+                    if self._thread is t:
+                        self._thread = None
+            return stopped
 
-    camera_bridge = _ServerCameraBridge()
+    _camera_bridges: Dict[str, _ServerCameraBridge] = {}
+    _camera_bridges_lock = threading.Lock()
+
+    def _camera_bridge_for(camera_id: str) -> _ServerCameraBridge:
+        key = str(camera_id or "0").strip() or "0"
+        with _camera_bridges_lock:
+            bridge = _camera_bridges.get(key)
+            if bridge is None:
+                bridge = _ServerCameraBridge()
+                _camera_bridges[key] = bridge
+            return bridge
 
     @app.get("/api/camera/live-state")
     @require_auth(permission="camera:view")
     def api_camera_live_state():
-        return jsonify(camera_bridge.get_state())
+        camera_id = _resolve_requested_camera_id(request.args.get("camera_id"))
+        if camera_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
+        return jsonify(_camera_bridge_for(camera_id).get_state(camera_id))
 
     @app.get("/api/camera/live-frame")
     @require_auth(permission="camera:view")
     def api_camera_live_frame():
+        camera_id = _resolve_requested_camera_id(request.args.get("camera_id"))
+        if camera_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         client_etag = request.headers.get("If-None-Match", "")
-        jpeg_bytes, etag, not_modified = camera_bridge.get_latest_jpeg_with_etag(client_etag)
+        jpeg_bytes, etag, not_modified = _camera_bridge_for(camera_id).get_latest_jpeg_with_etag(client_etag, camera_id)
         if not_modified:
             return Response(
                 b"",
@@ -1368,27 +1482,44 @@ def create_app(
     @require_auth(permission="camera:recognize")
     def api_camera_server_start():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "")).strip()
-        return jsonify(camera_bridge.start(cam_id))
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"ok": False, "active": False, "message": "Камера не найдена."}), 404
+        return jsonify(_camera_bridge_for(cam_id).start(cam_id))
 
     @app.post("/api/camera/server-stop")
     @require_auth(permission="camera:recognize")
     def api_camera_server_stop():
-        camera_bridge.stop()
-        return jsonify({"ok": True, "state": camera_bridge.get_state()})
+        payload = request.get_json(silent=True) or {}
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
+        bridge = _camera_bridge_for(cam_id)
+        stopped = bridge.stop()
+        state = bridge.get_state(cam_id)
+        if not stopped:
+            return jsonify({
+                "ok": False,
+                "state": state,
+                "message": "Камера ещё завершает чтение. Повторите остановку позже.",
+            }), 409
+        return jsonify({"ok": True, "state": state})
 
     @app.post("/api/camera/server-snap")
     @require_auth(permission="camera:recognize")
     def api_camera_server_snap():
-        jpeg_bytes = camera_bridge.get_latest_jpeg()
+        payload = request.get_json(silent=True) or {}
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
+        bridge = _camera_bridge_for(cam_id)
+        jpeg_bytes = bridge.get_latest_jpeg(cam_id)
         if not jpeg_bytes:
             return jsonify({"status": "no_frame", "error": "Нет активного кадра камеры"}), 200
         from .ml_service import decode_image_bytes
 
         frame = decode_image_bytes(jpeg_bytes)
-        payload = request.get_json(silent=True) or {}
-        state = camera_bridge.get_state()
-        cam_id = str(payload.get("camera_id") or state.get("camera_label") or "cam-1").strip()
+        state = bridge.get_state(cam_id)
         if frame is not None:
             result = ml_service.recognize_frame(frame, camera_id=cam_id, with_extras=True)
         else:
@@ -1431,8 +1562,18 @@ def create_app(
     def api_cameras_grid():
         grid = ml_service.get_cameras_grid()
         configured = database.list_cameras()
-        live = camera_bridge.get_state()
-        return jsonify({**grid, "configured_cameras": configured, "live_stream": live})
+        allowed_ids = {str(cam["id"]) for cam in configured} if configured else {"0"}
+        with _camera_bridges_lock:
+            stale_ids = [key for key in _camera_bridges if key not in allowed_ids]
+            stale_bridges = [_camera_bridges.pop(key) for key in stale_ids]
+        for stale_bridge in stale_bridges:
+            stale_bridge.stop()
+        live_streams = {
+            str(cam["id"]): _camera_bridge_for(str(cam["id"])).get_state(str(cam["id"]))
+            for cam in configured
+        }
+        live = next(iter(live_streams.values()), _camera_bridge_for("0").get_state("0"))
+        return jsonify({**grid, "configured_cameras": configured, "live_stream": live, "live_streams": live_streams})
 
     @app.post("/api/cameras")
     @app.put("/api/cameras/<int:camera_id>")
@@ -1445,73 +1586,21 @@ def create_app(
     @require_auth(permission="camera:view")
     def api_camera_heartbeat():
         payload = request.get_json(silent=True) or {}
-        cam_id = str(payload.get("camera_id", "cam-1"))
+        cam_id = _resolve_requested_camera_id(payload.get("camera_id"))
+        if cam_id is None:
+            return jsonify({"error": "Камера не найдена."}), 404
         ml_service.health.heartbeat(cam_id)
         return jsonify({"ok": True, "camera_id": cam_id})
 
-    @app.get("/api/roles/public")
-    def api_roles_public():
-        roles = [{"name": r["name"], "label": r["label"]} for r in database.list_roles()]
-        return jsonify({"roles": roles})
-
-    @app.get("/api/permissions")
-    @require_auth(permission="roles:manage")
-    def api_permissions_list():
+    @app.get("/api/permissions/public")
+    def api_permissions_public():
         return jsonify({"permissions": database.list_permissions()})
 
-    @app.get("/api/roles")
-    @require_auth(permission="roles:manage")
-    def api_roles_list():
-        return jsonify({"roles": database.list_roles()})
-
-    @app.post("/api/roles")
-    @require_auth(permission="roles:manage")
-    def api_roles_create():
-        payload = request.get_json(silent=True) or {}
-        try:
-            role = database.upsert_role(
-                name=str(payload.get("name", "")),
-                label=str(payload.get("label", "")),
-                description=str(payload.get("description", "")),
-                landing=str(payload.get("landing", "index.html")),
-                pages=payload.get("pages") or [],
-                permissions=payload.get("permissions") or [],
-                self_scoped=bool(payload.get("self_scoped", False)),
-            )
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-        return jsonify({"role": role}), 201
-
-    @app.put("/api/roles/<string:role_name>")
-    @require_auth(permission="roles:manage")
-    def api_roles_update(role_name: str):
-        payload = request.get_json(silent=True) or {}
-        current = next((r for r in database.list_roles() if r["name"] == role_name), None)
-        if current is None:
-            return jsonify({"error": "Роль не найдена"}), 404
-        try:
-            role = database.upsert_role(
-                name=role_name,
-                label=str(payload.get("label", current["label"])),
-                description=str(payload.get("description", current["description"])),
-                landing=str(payload.get("landing", current["landing"])),
-                pages=payload.get("pages", current["pages"]),
-                permissions=payload.get("permissions", current["permissions"]),
-                self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
-            )
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-        return jsonify({"role": role})
-
-    @app.delete("/api/roles/<string:role_name>")
-    @require_auth(permission="roles:manage")
-    def api_roles_delete(role_name: str):
-        try:
-            if not database.delete_role(role_name):
-                return jsonify({"error": "Роль не найдена"}), 404
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 409
-        return jsonify({"ok": True})
+    @app.route("/api/permissions", methods=["GET"])
+    @app.route("/api/roles", methods=["GET", "POST"])
+    @app.route("/api/roles/<string:role_name>", methods=["PUT", "DELETE"])
+    def api_roles_control_plane_only(role_name: str = ""):
+        return _control_plane_forbidden()
 
     @app.get("/api/reid/map")
     @require_auth(permission="camera:view")
@@ -1519,7 +1608,7 @@ def create_app(
         return jsonify(ml_service.get_reid_map())
 
     # ------------------------------------------------------------------
-    # 4. ЖУРНАЛ ПОСЕЩЕНИЙ (`security` / `manager` — все; `employee` / `staff` — только свои)
+    # 4. ЖУРНАЛ ПОСЕЩЕНИЙ — область видимости определяется разрешениями RBAC
     # ------------------------------------------------------------------
     @app.get("/api/attendance")
     @require_auth()
@@ -1678,7 +1767,7 @@ def create_app(
         return _control_plane_forbidden()
 
     # ------------------------------------------------------------------
-    # 6. АНАЛИТИКА И ОТЧЁТЫ (`manager` — Начальник)
+    # 6. АНАЛИТИКА И ОТЧЁТЫ — доступ проверяется по RBAC-разрешениям
     # ------------------------------------------------------------------
     @app.get("/api/analytics")
     @require_auth(permission="analytics:read")

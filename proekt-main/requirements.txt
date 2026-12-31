@@ -1,4 +1,4 @@
-# Зафиксированные зависимости Cerberus v5.0 (Python 3.10–3.11; TensorFlow/DeepFace)
+# Единый закреплённый runtime Cerberus 5.0 (Python 3.10–3.11; Control Plane + Data Plane).
 # Control Plane (Cerberus.exe + ml_worker) + Data Plane (Flask RBAC) + Облачные БД
 opencv-python==4.10.0.84
 numpy==1.26.4
@@ -12,7 +12,7 @@ pytest==8.3.3
 # ydb==3.18.10               # Yandex Cloud YDB Serverless (Always Free в РФ, 152-ФЗ)
 # psycopg[binary]==3.2.3     # PostgreSQL (Timeweb Cloud / Selectel / Yandex PG / Neon)
 
-# ML-стек v6.0: ONNX ArcFace (insightface + onnxruntime) — точность ~99%, RAM ~800 МБ.
+# ONNX ArcFace: InsightFace + ONNX Runtime (опциональный ускоренный путь распознавания).
 # DeepFace обязателен для анализа выражения лица; TensorFlow запускается лениво.
 insightface==0.7.3
 onnxruntime==1.19.2

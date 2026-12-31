@@ -1,165 +1,63 @@
 <!DOCTYPE html>
 <html lang="ru" data-bs-theme="dark">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Консоль администратора — Cerberus</title>
-    <meta name="theme-color" content="#2563eb">
-    <link rel="icon" href="favicon.png">
-    <link rel="manifest" href="manifest.json">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
-    <link href="css/style.css" rel="stylesheet">
-    <link href="css/dark-theme.css" rel="stylesheet">
-    <link href="css/animations.css" rel="stylesheet">
-    <link href="css/matrix.css" rel="stylesheet">
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Информация о системе — Cerberus</title>
+  <meta name="theme-color" content="#00a86b">
+  <link rel="icon" href="favicon.png"><link rel="manifest" href="manifest.json">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+  <link href="css/style.css" rel="stylesheet"><link href="css/dark-theme.css" rel="stylesheet">
+  <link href="css/animations.css" rel="stylesheet"><link href="css/matrix.css" rel="stylesheet">
 </head>
 <body data-page="settings">
-    <div class="app-wrapper">
-        <aside class="sidebar" id="sidebar"></aside>
-        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
-
-        <main class="main-area">
-            <header class="topbar" id="topbar"></header>
-
-            <div class="page-content">
-                <div class="card border-primary shadow-sm mx-auto mt-4" style="max-width: 780px;" id="rolesCard">
-                    <div class="card-body p-4">
-                        <h2 class="h5 mb-3">Роли и функции</h2>
-                        <p class="small text-muted">Фиксированных ролей нет. Создайте роль и отметьте, какие функции ей доступны.</p>
-                        <div id="rolesList" class="mb-3 small"></div>
-                        <div class="row g-2">
-                            <div class="col-md-4"><input id="roleName" class="form-control form-control-sm" placeholder="код роли"></div>
-                            <div class="col-md-4"><input id="roleLabel" class="form-control form-control-sm" placeholder="название"></div>
-                            <div class="col-md-4"><input id="roleLanding" class="form-control form-control-sm" placeholder="index.html" value="index.html"></div>
-                        </div>
-                        <div id="permBox" class="d-flex flex-wrap gap-2 my-3"></div>
-                        <label class="form-check small"><input id="roleSelf" class="form-check-input" type="checkbox"> Только свои записи</label>
-                        <button type="button" class="btn btn-primary btn-sm" id="roleSave">Сохранить роль</button>
-                    </div>
-                </div>
-                    <div class="card-body p-4 p-md-5">
-                        <div class="d-flex align-items-center gap-3 mb-4">
-                            <div class="stat-icon bg-primary bg-opacity-10 text-primary" style="width:56px;height:56px;font-size:1.6rem;">
-                                <i class="bi bi-shield-lock-fill"></i>
-                            </div>
-                            <div>
-                                <h2 class="h4 mb-1 fw-bold">Защита Control Plane / Data Plane</h2>
-                                <div class="text-muted small">Принцип наименьших привилегий и соответствие 152-ФЗ</div>
-                            </div>
-                        </div>
-
-                        <p class="mb-3">
-                            В целях информационной безопасности на веб-портале (<strong>Data Plane</strong>)
-                            физически отсутствуют настройки камер, управление аккаунтами, ключи шифрования AES-256,
-                            пароли баз данных и восстановление бэкапов.
-                        </p>
-
-                        <div class="row g-3 mb-4">
-                            <div class="col-md-6">
-                                <div class="p-3 rounded-3 border bg-body-tertiary h-100">
-                                    <div class="text-muted small mb-1"><i class="bi bi-database-fill me-1 text-primary"></i>Активная база данных</div>
-                                    <div class="fw-semibold" id="settingsDbName">Загрузка...</div>
-                                    <div class="small text-muted mt-1" id="settingsDbDetail">Управление базой данных — в Cerberus.exe</div>
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="p-3 rounded-3 border bg-body-tertiary h-100">
-                                    <div class="text-muted small mb-1"><i class="bi bi-globe2 me-1 text-primary"></i>Режим доступа к сайту</div>
-                                    <div class="fw-semibold" id="settingsWebMode">Загрузка...</div>
-                                    <div class="small text-muted mt-1" id="settingsWebDetail">Локально (127.0.0.1) или Для всех в сети (0.0.0.0)</div>
-                                </div>
-                            </div>
-                            <div class="col-12">
-                                <div class="p-3 rounded-3 border bg-body-tertiary">
-                                    <div class="text-muted small mb-1"><i class="bi bi-clock-history me-1 text-primary"></i>Автоудаление старых данных из БД</div>
-                                    <div class="fw-semibold" id="settingsRetentionValue">Загрузка...</div>
-                                    <div class="small text-muted mt-1" id="settingsRetentionDetail">Настраивается в файле <code>cerberus_settings.json</code> (по умолчанию 7 дней)</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="alert alert-light border mb-4">
-                            <div class="fw-semibold mb-2"><i class="bi bi-pc-display me-2 text-primary"></i>Все административные операции выполняются локально в <code>Cerberus.exe</code>:</div>
-                            <ul class="mb-0 small">
-                                <li>Выбор режима сайта («Только локально» или «Для всех в сети» — автономный доступ для сотрудников)</li>
-                                <li>Подтверждение заявок сотрудников и назначение ролей (Начальник / Охранник / Сотрудник / Персонал)</li>
-                                <li>Выбор базы данных (Локальная SQLite / PostgreSQL / облачная БД)</li>
-                                <li>Добавление, удаление камер, очистка журнала проходов по категориям и аудит-лог</li>
-                                <li>Управление ключами AES-256 / HMAC, мониторинг CPU/RAM и бэкапы БД</li>
-                            </ul>
-                        </div>
-
-                        <div class="d-flex flex-wrap gap-2">
-                            <a href="profile.html" class="btn btn-primary">
-                                <i class="bi bi-key me-1"></i>Сменить свой пароль
-                            </a>
-                            <a href="index.html" class="btn btn-outline-secondary">
-                                <i class="bi bi-arrow-left me-1"></i>На главную
-                            </a>
-                        </div>
-                    </div>
-                </div>
+  <div class="app-wrapper">
+    <aside class="sidebar" id="sidebar"></aside><div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+    <main class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <div class="page-content container-fluid py-4">
+        <section class="card shadow-sm mx-auto" style="max-width:900px">
+          <div class="card-body p-4 p-md-5">
+            <div class="d-flex align-items-center gap-3 mb-4">
+              <div class="stat-icon bg-success bg-opacity-10 text-success" style="width:56px;height:56px;font-size:1.6rem"><i class="bi bi-shield-lock-fill"></i></div>
+              <div><h1 class="h4 mb-1 fw-bold">Разделение Control Plane / Data Plane</h1><div class="text-muted small">Администрирование выполняется локально на сервере</div></div>
             </div>
-        </main>
-    </div>
-
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="js/utils.js"></script>
-    <script src="js/notifications.js"></script>
-    <script src="js/theme.js"></script>
-    <script src="js/main.js"></script>
-    <script src="js/api.js"></script>
-    <script src="js/live-app.js"></script>
-    <script>
-        (async function () {
-            const API = window.CerberusAPI;
-            const box = document.getElementById("permBox");
-            const list = document.getElementById("rolesList");
-            if (!API || !box) return;
-            let perms = [];
-            try {
-                perms = (await API.listPermissions()).permissions || [];
-                const roles = (await API.listRoles()).roles || [];
-                list.textContent = roles.length
-                    ? roles.map(function (r) { return r.label + " (" + r.name + "): " + r.permissions.join(", "); }).join(" | ")
-                    : "Ролей пока нет.";
-            } catch (err) {
-                list.textContent = err.message || "Нет права roles:manage";
-            }
-            perms.forEach(function (perm) {
-                const label = document.createElement("label");
-                label.className = "form-check small me-2";
-                label.innerHTML = '<input class="form-check-input perm" type="checkbox" value="' + perm.code + '"> ' + (perm.label || perm.code);
-                box.appendChild(label);
-            });
-            document.getElementById("roleSave").addEventListener("click", async function () {
-                const selected = Array.from(document.querySelectorAll(".perm:checked")).map(function (el) { return el.value; });
-                const pages = [];
-                if (selected.some(function (c) { return c.indexOf("dashboard") === 0; })) pages.push("dashboard");
-                if (selected.some(function (c) { return c.indexOf("camera") === 0; })) pages.push("camera");
-                if (selected.some(function (c) { return c.indexOf("attendance") === 0; })) pages.push("attendance");
-                if (selected.indexOf("people:read") >= 0) pages.push("people");
-                if (selected.some(function (c) { return c.indexOf("schedule") === 0; })) pages.push("schedule");
-                if (selected.indexOf("analytics:read") >= 0) pages.push("analytics");
-                if (selected.some(function (c) { return c.indexOf("reports") === 0; })) pages.push("reports");
-                if (selected.indexOf("notifications:read") >= 0) pages.push("notifications");
-                pages.push("profile");
-                try {
-                    await API.saveRole({
-                        name: document.getElementById("roleName").value.trim(),
-                        label: document.getElementById("roleLabel").value.trim(),
-                        landing: document.getElementById("roleLanding").value.trim() || "index.html",
-                        pages: pages,
-                        permissions: selected,
-                        self_scoped: document.getElementById("roleSelf").checked
-                    });
-                    location.reload();
-                } catch (err) {
-                    alert(err.message || "Не сохранилось");
-                }
-            });
-        })();
-    </script>
+            <p class="mb-4">Веб-портал предназначен для сотрудников. Он не управляет инфраструктурой, камерами, учётными записями, ролями, секретами или резервными копиями. Эти функции доступны только в локальном приложении Cerberus Control Plane.</p>
+            <div class="row g-3 mb-4">
+              <div class="col-md-6"><div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                <div class="text-muted small mb-1"><i class="bi bi-database me-1"></i>Активная база данных</div>
+                <div class="fw-semibold" id="settingsDbName">Загрузка...</div><div class="small text-muted mt-1" id="settingsDbDetail">Статус подключения</div>
+              </div></div>
+              <div class="col-md-6"><div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                <div class="text-muted small mb-1"><i class="bi bi-globe2 me-1"></i>Режим доступа к сайту</div>
+                <div class="fw-semibold" id="settingsWebMode">Загрузка...</div><div class="small text-muted mt-1" id="settingsWebDetail">Сетевой режим Data Plane</div>
+              </div></div>
+              <div class="col-12"><div class="p-3 rounded-3 border bg-body-tertiary">
+                <div class="text-muted small mb-1"><i class="bi bi-clock-history me-1"></i>Политика хранения данных</div>
+                <div class="fw-semibold" id="settingsRetentionValue">Загрузка...</div><div class="small text-muted mt-1" id="settingsRetentionDetail">Параметры хранения</div>
+              </div></div>
+            </div>
+            <div class="alert alert-secondary border mb-4">
+              <div class="fw-semibold mb-2"><i class="bi bi-pc-display me-2"></i>В локальном Control Plane администратор управляет:</div>
+              <ul class="mb-0 small">
+                <li>Заявками на доступ, динамическими ролями и разрешениями.</li>
+                <li>Камерами, их подключением, настройками и зонами.</li>
+                <li>Режимом веб-портала и настройками базы данных.</li>
+                <li>Секретами, резервными копиями, журналами и аудитом.</li>
+              </ul>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <a href="profile.html" class="btn btn-outline-success"><i class="bi bi-key me-1"></i>Мой пароль</a>
+              <a href="index.html" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>На главную</a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="js/utils.js"></script><script src="js/notifications.js"></script>
+  <script src="js/theme.js"></script><script src="js/main.js"></script>
+  <script src="js/api.js"></script><script src="js/live-app.js"></script>
 </body>
 </html>

@@ -95,7 +95,7 @@ def test_multicam_registry_health_and_failover() -> None:
 
 def test_multicam_session_tracker_dedup_spatial_and_aggregation() -> None:
     reg = CameraRegistry()
-    reg.register_camera(CameraConfig("cam-1", "вход"))
+    reg.register_camera(CameraConfig("cam-1", "вход", threshold_pct=82))
     reg.register_camera(CameraConfig("cam-2", "коридор"))
     reg.register_camera(CameraConfig("cam-3", "офис_101"))
 
@@ -356,8 +356,9 @@ def test_contracts_reid_pipeline_and_frontend_payloads(monkeypatch: pytest.Monke
     monkeypatch.setattr(core, "encode_face", lambda *a, **kw: vec)
     db = {"Константин": {"embeddings": [vec], "model_name": "ArcFace"}}
 
-    out = reid.process_frame(_sharp_frame(), "cam-1", db)
+    out = reid.process_frame(_sharp_frame(), "cam-1", db, use_adaptive_threshold=False, threshold_override=0.82)
     assert out["status"] == "matched"
+    assert out["adaptive_threshold_used"] == pytest.approx(0.82)
     assert out["reid"]["session_id"] is not None
 
     match = MatchResult(True, "Константин", 0.94, 0.04, 0.68, "matched", camera_id="cam-1", box=FaceBox(30, 30, 120, 120))

@@ -2,7 +2,7 @@
 Детектор лиц и работа с изображениями (`modules/recognition/detector.py`).
 Поддерживает HD 720p/1080p, кириллические пути Windows и быстрый вывод BMP для C++ GDI+.
 
-Стабильность потока камеры (v6.0):
+Стабильность потока камеры:
 - Безопасная запись BMP: прямая перезапись файла + atomic replace с запасным вариантом,
   всё обёрнуто в try/except — поток _loop больше не падает от PermissionError [WinError 5],
   когда C++ лаунчер держит frame_1.bmp открытым через GDI+.
@@ -114,7 +114,7 @@ def make_portrait_crop(frame: Any, box: Optional[Tuple[int, int, int, int]]) -> 
 def write_bgr_to_bmp(bgr_frame: Any, out_path: Path) -> bool:
     """Сохраняет BGR-кадр в 24-битный несжатый BMP для моментальной отрисовки в C++ GDI+.
 
-    Безопасная стратегия записи (v6.0, фикс PermissionError [WinError 5]):
+    Безопасная стратегия записи (фикс PermissionError [WinError 5]):
       1. Сначала пробуем atomic-вариант: tmp-файл + os.replace (атомарно на одном томе).
       2. Если C++ лаунчер держит out_path открытым (os.replace/shutil.copyfile падает
          с PermissionError), переписываем содержимое файла НАПРЯМУЮ через open("r+b") —
@@ -299,6 +299,7 @@ class FaceDetectorHelper:
 MEDIAPIPE_OK = False
 _MP_FACE_MESH = None
 _mp_lock = __import__("threading").Lock()
+_mp_process_lock = __import__("threading").Lock()
 
 try:  # pragma: no cover - опциональная зависимость
     import mediapipe as _mp  # type: ignore
@@ -358,7 +359,8 @@ def blink_detected(frame_bgr: Any, face_id: int = 0) -> Optional[bool]:
         return None
     try:
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        res = mesh.process(rgb)
+        with _mp_process_lock:
+            res = mesh.process(rgb)
         state = _eye_state.setdefault(face_id, [0.0, 0.0])  # [was_closed, prev_open]
         if not res.multi_face_landmarks:
             state[0] = 0.0

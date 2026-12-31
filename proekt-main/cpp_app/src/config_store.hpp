@@ -75,7 +75,7 @@ inline AppConfig load_app_config(const fs::path& ini_path) {
         } else if (key == "camera_index") {
             try {
                 const int idx = std::stoi(val);
-                if (idx >= 0 && idx <= 8) cfg.camera_index = idx;
+                if (idx >= 0 && idx <= 64) cfg.camera_index = idx;
             } catch (...) {
             }
         } else if (key == "threshold_pct") {

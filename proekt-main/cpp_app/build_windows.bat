@@ -2,7 +2,7 @@
 setlocal
 
 echo ==============================================================
-echo   Cerberus v5.0 Builder (Control Plane + Web Data Plane)
+echo   Cerberus v5.0.0 Builder (Control Plane + Web Data Plane)
 echo ==============================================================
 echo.
 
@@ -83,28 +83,29 @@ if not exist "%REPO_ROOT%\.venv\Scripts\python.exe" (
 )
 set "PY_CMD=%REPO_ROOT%\.venv\Scripts\python.exe"
 set "PY_ARGS="
-"%PY_CMD%" -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras; from importlib.metadata import version; assert version('deepface') == '0.0.93' and version('tensorflow') == '2.16.2' and version('tf-keras') == '2.16.0'" >nul 2>&1
+"%PY_CMD%" %PY_ARGS% -c "import importlib.util; from importlib.metadata import version; names=['cv2','numpy','PIL','flask','psutil','insightface','onnxruntime','deepface','tensorflow','tf_keras','cryptography','pyttsx3']; missing=[n for n in names if importlib.util.find_spec(n) is None]; assert not missing, missing; assert version('deepface') == '0.0.93' and version('tensorflow') == '2.16.2' and version('tf-keras') == '2.16.0'" >nul 2>&1
 if not errorlevel 1 (
-    echo     [OK] OpenCV, NumPy, Pillow and Flask are already installed!
+    echo     [OK] The complete Cerberus runtime from requirements.txt is already installed.
     goto :CHECK_YDB
 )
 
-
-echo     Installing required runtime: OpenCV + ONNX + DeepFace + CPU TensorFlow + voice...
-echo     (TensorFlow is large; this is performed once by the builder.)
-set "CERBERUS_PKGS=opencv-python==4.10.0.84 numpy==1.26.4 pillow==10.4.0 flask==3.0.3 psutil==6.0.0 onnxruntime==1.19.2 deepface==0.0.93 tensorflow==2.16.2 tf-keras==2.16.0 pyttsx3==2.98"
-"%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --only-binary=:all: --disable-pip-version-check %CERBERUS_PKGS%
-if errorlevel 1 (
-    echo     [info] Retrying without strict binary-only filter...
-    "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check %CERBERUS_PKGS%
-)
-"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras" >nul 2>&1
-if errorlevel 1 (
-    echo     [ERROR] Required ML dependencies are missing or broken.
-    echo     [ERROR] Check the Python environment and network, then run the builder again.
+echo     Installing the complete pinned runtime from requirements.txt...
+echo     (TensorFlow and DeepFace are large packages; this is performed once by the builder.)
+if not exist "%REPO_ROOT%\requirements.txt" (
+    echo     [ERROR] requirements.txt was not found in the project root.
     exit /b 1
 )
-echo     [OK] DeepFace, TensorFlow, ONNX and Cerberus runtime dependencies are ready.
+"%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check --progress-bar on -r "%REPO_ROOT%\requirements.txt"
+if errorlevel 1 (
+    echo     [ERROR] Dependency installation failed. Review the pip output above.
+    exit /b 1
+)
+"%PY_CMD%" %PY_ARGS% -c "import importlib.util; from importlib.metadata import version; names=['cv2','numpy','PIL','flask','psutil','insightface','onnxruntime','deepface','tensorflow','tf_keras','cryptography','pyttsx3']; missing=[n for n in names if importlib.util.find_spec(n) is None]; assert not missing, missing; assert version('deepface') == '0.0.93' and version('tensorflow') == '2.16.2' and version('tf-keras') == '2.16.0'" >nul 2>&1
+if errorlevel 1 (
+    echo     [ERROR] Runtime verification failed after installation.
+    exit /b 1
+)
+echo     [OK] The complete pinned Cerberus runtime is ready.
 
 :CHECK_YDB
 if /i not "%DB_BACKEND%"=="yandex_ydb" goto :GEN_ICON
@@ -153,24 +154,27 @@ if not defined GPP_BIN if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\g++.exe" 
 
 if defined GPP_BIN goto :BUILD_MINGW
 
-set "CMAKE_BIN="
-where cmake >nul 2>&1
-if not errorlevel 1 set "CMAKE_BIN=cmake"
-if not defined CMAKE_BIN if exist "C:\Program Files\CMake\bin\cmake.exe" set "CMAKE_BIN=C:\Program Files\CMake\bin\cmake.exe"
-if not defined CMAKE_BIN if exist "C:\Program Files (x86)\CMake\bin\cmake.exe" set "CMAKE_BIN=C:\Program Files (x86)\CMake\bin\cmake.exe"
-
-if defined CMAKE_BIN goto :BUILD_CMAKE
-
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if exist "%VSWHERE%" goto :BUILD_MSVC
+set "VS_PATH="
+if exist "%VSWHERE%" (
+    for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
+)
+if defined VS_PATH goto :BUILD_MSVC
+
+where winget.exe >nul 2>&1
+if not errorlevel 1 (
+    echo     No C++ toolchain found. Installing the MinGW toolchain with winget...
+    winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT --scope user --silent --accept-package-agreements --accept-source-agreements
+    if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\g++.exe" set "GPP_BIN=%LOCALAPPDATA%\Microsoft\WinGet\Links\g++.exe"
+    if not defined GPP_BIN if exist "C:\msys64\ucrt64\bin\g++.exe" set "GPP_BIN=C:\msys64\ucrt64\bin\g++.exe"
+    if not defined GPP_BIN if exist "C:\msys64\mingw64\bin\g++.exe" set "GPP_BIN=C:\msys64\mingw64\bin\g++.exe"
+)
+if defined GPP_BIN goto :BUILD_MINGW
 
 echo.
-echo [!] No C++17 compiler found on this PC (g++, CMake, or Visual Studio).
-echo.
-echo     Fastest 1-command install in PowerShell / CMD:
-echo       winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT
-echo.
-echo     After installing, close and re-open Explorer/CMD and run build_windows.bat again.
+echo [!] A C++17 compiler is required to build Cerberus.exe.
+echo     Install Visual Studio 2022 Build Tools (Desktop development with C++)
+echo     or WinLibs MinGW, then run this builder again.
 echo.
 pause
 exit /b 1

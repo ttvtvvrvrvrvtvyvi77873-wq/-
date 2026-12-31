@@ -25,8 +25,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest flask psutil cryptography numpy==1.26.4 opencv-python-headless==4.10.0.84 pillow==10.4.0
+      - name: Validate desktop worker Python syntax
+        run: python -m py_compile cpp_app/scripts/ml_worker.py
       - name: Run backend integration and module tests
         run: python -m pytest -v tests
+      - name: Build and test C++ core
+        run: |
+          cmake -S cpp_app -B cpp_app/build
+          cmake --build cpp_app/build --config Release
+          ctest --test-dir cpp_app/build --output-on-failure
       - name: Package the application folder
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: .
@@ -41,3 +48,13 @@ jobs:
           path: cerberus-project-main.zip
           if-no-files-found: error
           retention-days: 30
+
+  windows-desktop-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure desktop application
+        run: cmake -S proekt-main/cpp_app -B build
+      - name: Build desktop application
+        run: cmake --build build --config Release

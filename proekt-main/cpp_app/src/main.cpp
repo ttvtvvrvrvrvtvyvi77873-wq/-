@@ -138,6 +138,7 @@ struct JournalItem {
     int confidence_pct = 0;
     int latency_ms = 0;
     std::string camera_id;
+    std::string camera_label;
     std::string photo_path;
 };
 
@@ -147,8 +148,10 @@ struct AccountItem {
     std::string email;
     std::string role;
     std::string role_label;
-    std::string account_status;  // pending | approved | blocked
+    std::string account_status;  // pending | approved | blocked | declined
     std::string requested_role;
+    std::string requested_role_label;
+    std::vector<std::string> requested_permissions;
     std::string linked_person_name;
     std::string department;
 };
@@ -159,6 +162,11 @@ struct CameraItem {
     std::string zone;
     std::string source;
     bool active = true;
+    bool running = false;
+    bool connecting = false;
+    int threshold_pct = 68;
+    int fps = 10;
+    std::string resolution = "1280x720";
 };
 
 struct AuditItem {
@@ -210,6 +218,7 @@ struct AppState {
     int scroll_journal = 0;
     int scroll_accounts = 0;
     int scroll_cameras = 0;
+    int scroll_camera_grid = 0;
 
     // Состояние Python ML-воркера и Control Plane v5.0
     bool worker_ready = false;
@@ -249,6 +258,8 @@ struct AppState {
     std::vector<AccountItem> accounts;
     std::string roles_summary;
     std::vector<CameraItem> cameras;
+    std::unordered_map<int, std::vector<uint8_t>> live_camera_frames;
+    std::unordered_map<int, bool> running_camera_ids;
     std::vector<AuditItem> audit;
     VaultInfo vault;
     std::vector<std::string> logs;
@@ -1224,16 +1235,53 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
     fill_round_rect(g, cam_rect, 14.0f, gp_color(st->pal.log_bg));
     stroke_round_rect(g, cam_rect, 14.0f, gp_color(st->camera_running ? st->pal.border_active : st->pal.border), st->camera_running ? 1.5f : 1.0f);
 
-    if (st->camera_running && !st->live_bmp.empty()) {
+    if (!st->cameras.empty()) {
+        const size_t count = st->cameras.size();
+        const float gap = 7.0f;
+        const int available_cols = std::max(1, static_cast<int>((cam_rect.Width - gap) / 180.0f));
+        const int cols = std::min(static_cast<int>(count), available_cols);
+        const int rows = static_cast<int>((count + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols));
+        const float tile_w = (cam_rect.Width - gap * static_cast<float>(cols + 1)) / static_cast<float>(cols);
+        const float tile_h = std::max(76.0f, std::min(112.0f, tile_w * 9.0f / 16.0f));
+        const float content_h = gap + static_cast<float>(rows) * (tile_h + gap);
+        const int max_scroll = std::max(0, static_cast<int>(std::ceil(content_h - cam_rect.Height)));
+        st->scroll_camera_grid = std::clamp(st->scroll_camera_grid, 0, max_scroll);
+        g.SetClip(cam_rect);
+        for (size_t i = 0; i < count; ++i) {
+            const int col = static_cast<int>(i % static_cast<size_t>(cols));
+            const int row = static_cast<int>(i / static_cast<size_t>(cols));
+            const Gdiplus::RectF tile{
+                cam_rect.X + gap + static_cast<float>(col) * (tile_w + gap),
+                cam_rect.Y + gap + static_cast<float>(row) * (tile_h + gap) - static_cast<float>(st->scroll_camera_grid),
+                tile_w, tile_h
+            };
+            if (tile.Y + tile.Height < cam_rect.Y || tile.Y > cam_rect.Y + cam_rect.Height) continue;
+            const auto& cam = st->cameras[i];
+            fill_round_rect(g, tile, 9.0f, gp_color(st->pal.window_bg));
+            stroke_round_rect(g, tile, 9.0f, gp_color(cam.running ? st->pal.border_active : st->pal.border), cam.running ? 1.4f : 1.0f);
+            auto frame_it = st->live_camera_frames.find(cam.id);
+            if (frame_it != st->live_camera_frames.end() && !frame_it->second.empty()) {
+                draw_bmp_in_rect(g, frame_it->second, tile, 9.0f);
+            } else {
+                const std::wstring state = cam.connecting ? L"ПОДКЛЮЧЕНИЕ" : (cam.running ? L"ОЖИДАНИЕ КАДРА" : L"ОТКЛЮЧЕНА");
+                draw_text(g, state, {tile.X + 5, tile.Y + tile.Height * 0.42f, tile.Width - 10, 20},
+                          10.0f, gp_color(st->pal.text_muted), true, Gdiplus::StringAlignmentCenter);
+            }
+            const float label_h = std::min(20.0f, std::max(14.0f, tile.Height * 0.18f));
+            Gdiplus::SolidBrush label_bg(Gdiplus::Color(165, 8, 14, 24));
+            g.FillRectangle(&label_bg, tile.X, tile.Y + tile.Height - label_h, tile.Width, label_h);
+            draw_text(g, utf8_to_wide(cam.name), {tile.X + 5, tile.Y + tile.Height - label_h, tile.Width - 10, label_h},
+                      9.5f, Gdiplus::Color(255, 238, 244, 255), true, Gdiplus::StringAlignmentNear);
+        }
+        g.ResetClip();
+    } else if (st->camera_running && !st->live_bmp.empty()) {
         draw_bmp_in_rect(g, st->live_bmp, cam_rect, 14.0f);
         stroke_round_rect(g, cam_rect, 14.0f, gp_color(st->pal.border_active), 1.5f);
     } else {
-        // Аккуратная векторная рамка FaceID по центру пока камера выключена
         const float cx = cam_rect.X + cam_rect.Width * 0.5f;
         const float cy = cam_rect.Y + cam_rect.Height * 0.44f;
         Gdiplus::Pen reticle(gp_color(st->pal.accent, 180), 2.2f);
-        const float s = 34.0f;
-        const float arm = 12.0f;
+        const float s = 34.0f, arm = 12.0f;
         g.DrawLine(&reticle, cx - s, cy - s, cx - s + arm, cy - s);
         g.DrawLine(&reticle, cx - s, cy - s, cx - s, cy - s + arm);
         g.DrawLine(&reticle, cx + s, cy - s, cx + s - arm, cy - s);
@@ -1243,11 +1291,11 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
         g.DrawLine(&reticle, cx + s, cy + s, cx + s - arm, cy + s);
         g.DrawLine(&reticle, cx + s, cy + s, cx + s, cy + s - arm);
         g.DrawEllipse(&reticle, cx - 14.0f, cy - 18.0f, 28.0f, 34.0f);
-
         const std::wstring hint = st->cv2_ok
-                                      ? L"Нажмите «Запустить камеру» для распознавания лиц"
-                                      : L"Установите OpenCV в разделе «Настройки» для запуска камеры";
-        draw_text(g, hint, {cam_rect.X + 20, cy + 48, cam_rect.Width - 40, 24}, 13.0f, gp_color(st->pal.text_muted), false, Gdiplus::StringAlignmentCenter);
+            ? L"Добавьте камеры в разделе «Камеры и зоны», затем нажмите «Запустить все»"
+            : L"Установите OpenCV в разделе «Система» для запуска камер";
+        draw_text(g, hint, {cam_rect.X + 20, cy + 48, cam_rect.Width - 40, 24}, 13.0f,
+                  gp_color(st->pal.text_muted), false, Gdiplus::StringAlignmentCenter);
     }
 
     // Правая область: мини-лента последних событий в стиле строк INCY
@@ -1290,9 +1338,9 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
     // Нижняя панель кнопок управления
     const float btn_y = shell.Y + shell.Height - 54;
     if (st->camera_running) {
-        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Остановить камеру", "stop_camera", 0, false, true);
+        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Остановить все", "stop_camera", 0, false, true);
     } else {
-        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Запустить камеру", "start_camera", 0, true, false);
+        draw_button(g, st, {shell.X + 22, btn_y, 178, 38}, L"Запустить все камеры", "start_camera", 0, true, false);
     }
     draw_button(g, st, {shell.X + 212, btn_y, 162, 38}, L"Распознать кадр", "snap_recognize", 0);
     draw_button(g, st, {shell.X + 386, btn_y, 186, 38}, L"+ Сфотать в базу", "add_person_camera", 0);
@@ -1488,7 +1536,8 @@ void render_page_journal(Gdiplus::Graphics& g, AppState* st, float x, float y, f
                                                       ? (L"УШЁЛ в " + utf8_to_wide(item->time))
                                                       : (L"ЗАШЁЛ в " + utf8_to_wide(item->time)));
             const RgbColor entry_col = is_unknown ? st->pal.danger : (is_exit ? st->pal.tag_amber : st->pal.tag_green);
-            const std::wstring where_tag = L"·  " + utf8_to_wide(item->group + " (" + item->camera_id + ")");
+            const std::string camera_label = item->camera_label.empty() ? item->camera_id : item->camera_label;
+            const std::wstring where_tag = L"·  " + utf8_to_wide(item->group + " (" + camera_label + ")");
             const std::wstring date_tag = L"·  " + utf8_to_wide(format_ru_date(item->date));
 
             draw_text(g, entry_tag, {row.X + 76, row.Y + 41, 160, 18}, 11.5f, gp_color(entry_col), true);
@@ -1536,7 +1585,7 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
         return;
     }
 
-    const int row_h = 84;
+    const int row_h = 100;
     const int max_scroll = std::max(0, static_cast<int>(st->accounts.size()) * (row_h + 8) - static_cast<int>(list_h));
     st->scroll_accounts = std::clamp(st->scroll_accounts, 0, max_scroll);
     g.SetClip(Gdiplus::RectF{shell.X + 14, list_top, shell.Width - 28, list_h});
@@ -1546,23 +1595,35 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
         if (ry + row_h >= list_top && ry <= list_top + list_h) {
             const bool is_pending = (u.account_status == "pending");
             const bool is_blocked = (u.account_status == "blocked");
+            const bool is_declined = (u.account_status == "declined");
             const Gdiplus::RectF row{shell.X + 20, ry, shell.Width - 40, static_cast<float>(row_h)};
             fill_round_rect(g, row, 14.0f, gp_color(is_pending ? st->pal.card_selected : st->pal.window_bg));
             stroke_round_rect(g, row, 14.0f, gp_color(is_pending ? st->pal.warning : st->pal.border), is_pending ? 1.5f : 1.0f);
 
-            const std::wstring status_txt = is_pending ? L"ОЖИДАЕТ" : (is_blocked ? L"БЛОК" : L"АКТИВЕН");
-            const RgbColor status_col = is_pending ? st->pal.warning : (is_blocked ? st->pal.danger : st->pal.tag_green);
+            const std::wstring status_txt = is_pending ? L"ОЖИДАЕТ" : (is_declined ? L"ОТКЛОНЕНА" : (is_blocked ? L"БЛОК" : L"АКТИВЕН"));
+            const RgbColor status_col = (is_pending || is_declined) ? st->pal.warning : (is_blocked ? st->pal.danger : st->pal.tag_green);
             draw_text(g, utf8_to_wide(u.name + "  (" + u.email + ")"), {row.X + 16, row.Y + 10, row.Width - 130, 22}, 14.5f, gp_color(st->pal.text_primary), true);
             draw_text(g, status_txt, {row.X + row.Width - 110, row.Y + 10, 94, 20}, 11.5f, gp_color(status_col), true, Gdiplus::StringAlignmentFar);
 
             const std::wstring meta = L"Роль: " + utf8_to_wide(u.role_label.empty() ? u.role : u.role_label) +
-                                      L"  ·  Запрошено: " + utf8_to_wide(u.requested_role.empty() ? u.role : u.requested_role);
+                                      L"  ·  Желаемая роль: " + utf8_to_wide(u.requested_role_label.empty() ? u.requested_role : u.requested_role_label);
             draw_text(g, meta, {row.X + 16, row.Y + 34, 340, 18}, 11.5f, gp_color(st->pal.tag_blue));
 
-            // Роль выбирается администратором из динамического каталога (вводом её кода).
-            const float by = row.Y + 48;
+            std::string requested_summary;
+            for (const auto& permission : u.requested_permissions) {
+                if (!requested_summary.empty()) requested_summary += " · ";
+                requested_summary += permission;
+            }
+            if (requested_summary.empty()) requested_summary = "Разрешения не запрошены";
+            draw_text(g, utf8_to_wide("Запрошенные права: " + requested_summary),
+                      {row.X + 16, row.Y + 53, row.Width - 280, 17}, 10.0f, gp_color(st->pal.text_muted));
+            // Роль выбирается администратором из динамического каталога Control Plane.
+            const float by = row.Y + 68;
             draw_button(g, st, {row.X + row.Width - 238, by, 112, 28}, L"Назначить роль", "assign_role", u.id, false, true);
-            draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
+            if (is_pending)
+                draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Откл.", "decline_account", u.id, false, true);
+            else
+                draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
             draw_button(g, st, {row.X + row.Width - 58, by, 54, 28}, L"Удал.", "delete_account", u.id, false, true);
         }
         ry += row_h + 8;
@@ -1602,15 +1663,21 @@ void render_page_cameras(Gdiplus::Graphics& g, AppState* st, float x, float y, f
         if (ry + row_h >= list_top && ry <= list_top + list_h) {
             const Gdiplus::RectF row{shell.X + 20, ry, shell.Width - 40, static_cast<float>(row_h)};
             const bool is_selected_cam = (cam.source == std::to_string(st->cfg.camera_index));
-            fill_round_rect(g, row, 14.0f, gp_color(is_selected_cam ? st->pal.card_selected : st->pal.window_bg));
-            stroke_round_rect(g, row, 14.0f, gp_color(is_selected_cam ? st->pal.border_active : st->pal.border), is_selected_cam ? 1.5f : 1.0f);
+            fill_round_rect(g, row, 14.0f, gp_color(cam.running ? st->pal.card_selected : st->pal.window_bg));
+            stroke_round_rect(g, row, 14.0f, gp_color(cam.running ? st->pal.border_active : st->pal.border), cam.running ? 1.5f : 1.0f);
 
-            draw_text(g, utf8_to_wide(cam.name), {row.X + 18, row.Y + 12, row.Width - 260, 22}, 15.0f, gp_color(st->pal.text_primary), true);
-            const std::wstring info = L"Зона: " + utf8_to_wide(cam.zone) + L"   ·   Источник: " + utf8_to_wide(cam.source);
-            draw_text(g, info, {row.X + 18, row.Y + 38, row.Width - 260, 18}, 12.0f, gp_color(st->pal.tag_blue));
+            draw_text(g, utf8_to_wide(cam.name), {row.X + 18, row.Y + 12, row.Width - 285, 22}, 15.0f, gp_color(st->pal.text_primary), true);
+            const std::wstring info = L"Зона: " + utf8_to_wide(cam.zone) + L"   ·   Источник: " + utf8_to_wide(cam.source) +
+                                      (cam.connecting ? L"   ·   ПОДКЛЮЧАЕТСЯ" : (cam.running ? L"   ·   ПОДКЛЮЧЕНА" : L"   ·   ОТКЛЮЧЕНА"));
+            draw_text(g, info, {row.X + 18, row.Y + 38, row.Width - 285, 18}, 12.0f, gp_color(cam.running ? st->pal.tag_green : st->pal.tag_blue));
 
-            draw_button(g, st, {row.X + row.Width - 208, row.Y + 20, 108, 32}, is_selected_cam ? L"Активна" : L"Выбрать", "select_camera_item", cam.id, is_selected_cam);
-            draw_button(g, st, {row.X + row.Width - 92, row.Y + 20, 76, 32}, L"Удалить", "delete_camera", cam.id, false, true);
+            draw_button(g, st, {row.X + row.Width - 340, row.Y + 20, 64, 32},
+                        is_selected_cam ? L"Выбрана" : L"Выбрать", "select_camera_item", cam.id, is_selected_cam);
+            draw_button(g, st, {row.X + row.Width - 266, row.Y + 20, 70, 32}, L"Настройки", "camera_settings", cam.id);
+            draw_button(g, st, {row.X + row.Width - 186, row.Y + 20, 92, 32},
+                        cam.running ? L"Отключить" : L"Подключить",
+                        cam.running ? "disconnect_camera" : "connect_camera", cam.id, false, cam.running);
+            draw_button(g, st, {row.X + row.Width - 82, row.Y + 20, 66, 32}, L"Удалить", "delete_camera", cam.id, false, true);
         }
         ry += row_h + 8;
     }
@@ -1983,7 +2050,8 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             j.status = json_get_string(obj, "status");
             j.confidence_pct = json_get_int(obj, "confidence_pct");
             j.latency_ms = json_get_int(obj, "latency_ms");
-            j.camera_id = json_get_string(obj, "camera_id", "Камера #0");
+            j.camera_id = json_get_string(obj, "camera_id", "0");
+            j.camera_label = json_get_string(obj, "camera_label", j.camera_id);
             j.photo_path = json_get_string(obj, "photo_path");
             st->journal.push_back(std::move(j));
         }
@@ -2003,10 +2071,13 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             a.id = json_get_int(obj, "id");
             a.name = json_get_string(obj, "name");
             a.email = json_get_string(obj, "email");
-            a.role = json_get_string(obj, "role", "employee");
+            a.role = json_get_string(obj, "role");
             a.role_label = json_get_string(obj, "role_label");
+            if (a.role_label.empty()) a.role_label = a.role.empty() ? "Не назначена" : a.role;
             a.account_status = json_get_string(obj, "account_status", "approved");
             a.requested_role = json_get_string(obj, "requested_role");
+            a.requested_role_label = json_get_string(obj, "requested_role_label");
+            a.requested_permissions = json_get_string_array(obj, "requested_permissions");
             a.linked_person_name = json_get_string(obj, "linked_person_name");
             a.department = json_get_string(obj, "department");
             if (a.account_status == "pending") ++pending;
@@ -2015,6 +2086,7 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         st->pending_accounts = pending;
     } else if (ev == "cameras_list") {
         st->cameras.clear();
+        std::unordered_map<int, bool> known_ids;
         for (const auto& obj : json_get_object_array(json_line, "items")) {
             CameraItem c;
             c.id = json_get_int(obj, "id");
@@ -2022,8 +2094,21 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             c.zone = json_get_string(obj, "zone", "Главный вход");
             c.source = json_get_string(obj, "source", "0");
             c.active = json_get_bool(obj, "active", true);
+            c.running = json_get_bool(obj, "running", false);
+            c.connecting = json_get_bool(obj, "connecting", false);
+            c.threshold_pct = json_get_int(obj, "threshold_pct", 68);
+            c.fps = json_get_int(obj, "fps", 10);
+            c.resolution = json_get_string(obj, "resolution", "1280x720");
+            known_ids[c.id] = true;
+            if (c.running) st->running_camera_ids[c.id] = true;
+            else st->running_camera_ids.erase(c.id);
             st->cameras.push_back(std::move(c));
         }
+        for (auto it = st->live_camera_frames.begin(); it != st->live_camera_frames.end();) {
+            if (known_ids.find(it->first) == known_ids.end()) it = st->live_camera_frames.erase(it);
+            else ++it;
+        }
+        st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "audit_list") {
         st->audit.clear();
         for (const auto& obj : json_get_object_array(json_line, "items")) {
@@ -2060,24 +2145,60 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
         st->inside_count = json_get_int(json_line, "inside_count", st->inside_count);
         st->bridge->send_command("{\"cmd\":\"list_journal\"}");
     } else if (ev == "camera_started") {
-        st->camera_running = true;
-        show_toast(st, "Веб-камера FaceID запущена", "success");
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids[camera_id] = true;
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = true; cam.connecting = false; }
+        st->camera_running = !st->running_camera_ids.empty();
+        if (st->running_camera_ids.size() == 1) {
+            show_toast(st, json_get_string(json_line, "camera_label", "Камера") + " подключена", "success");
+        }
+    } else if (ev == "camera_reconnecting") {
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = false; cam.connecting = true; }
+        st->live_camera_frames.erase(camera_id);
+        st->running_camera_ids.erase(camera_id);
+        st->camera_running = !st->running_camera_ids.empty();
+    } else if (ev == "camera_reconnected") {
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids[camera_id] = true;
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = true; cam.connecting = false; }
+        st->camera_running = !st->running_camera_ids.empty();
+    } else if (ev == "camera_worker_stopped") {
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids.erase(camera_id);
+        st->live_camera_frames.erase(camera_id);
+        for (auto& cam : st->cameras) if (cam.id == camera_id) { cam.running = false; cam.connecting = false; }
+        st->camera_running = !st->running_camera_ids.empty();
     } else if (ev == "camera_stopped") {
         st->camera_running = false;
+        st->running_camera_ids.clear();
+        for (auto& cam : st->cameras) { cam.running = false; cam.connecting = false; }
+        st->live_camera_frames.clear();
         st->live_bmp.clear();
     } else if (ev == "camera_error") {
-        st->camera_running = false;
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
+        st->running_camera_ids.erase(camera_id);
+        for (auto& cam : st->cameras) if (cam.id == camera_id) cam.running = false;
+        st->camera_running = !st->running_camera_ids.empty();
         show_toast(st, json_get_string(json_line, "message", "Ошибка камеры"), "error");
     } else if (ev == "frame") {
         st->live_faces = json_get_int(json_line, "faces");
         st->live_latency_ms = json_get_int(json_line, "latency_ms");
         st->live_confidence = json_get_int(json_line, "confidence_pct");
         st->live_matched_name = json_get_string(json_line, "matched_name");
+        const int camera_id = json_get_int(json_line, "camera_id", 0);
         const std::string path = json_get_string(json_line, "path");
         if (!path.empty()) {
             std::ifstream in(std::filesystem::path(utf8_to_wide(path)), std::ios::binary);
             if (in.is_open()) {
-                st->live_bmp.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                std::vector<uint8_t> bytes;
+                for (std::istreambuf_iterator<char> it(in), end; it != end; ++it) {
+                    bytes.push_back(static_cast<uint8_t>(*it));
+                }
+                if (!bytes.empty()) {
+                    st->live_camera_frames[camera_id] = bytes;
+                    st->live_bmp = std::move(bytes);
+                }
             }
         }
     } else if (ev == "toast") {
@@ -2153,7 +2274,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "create_role") {
         FormDialogData d;
         d.title = L"Создать или изменить роль";
-        d.subtitle = L"Новый код создаёт роль, существующий код обновляет её. Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all, attendance:read_self, attendance:export, attendance:checkout, people:read, camera:view, camera:recognize, notifications:read, profile:self, roles:manage.";
+        d.subtitle = L"Новый код создаёт роль, существующий код обновляет её. Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all, attendance:read_self, attendance:export, attendance:checkout, people:read, camera:view, camera:recognize, notifications:read, profile:self .";
         d.label1 = L"Системный код роли:";
         d.label2 = L"Отображаемое название:";
         d.label3 = L"Права (через запятую):";
@@ -2225,6 +2346,8 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
         if (prompt_form_dialog(st->hwnd, d))
             st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) +
                 ",\"role\":\"" + json_escape(wide_to_utf8(d.val1)) + "\"}");
+    } else if (action == "decline_account") {
+        st->bridge->send_command("{\"cmd\":\"decline_account\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "block_account") {
         st->bridge->send_command("{\"cmd\":\"block_account\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "delete_account") {
@@ -2247,6 +2370,41 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
                 "\",\"zone\":\"" + json_escape(wide_to_utf8(d.val2)) +
                 "\",\"source\":\"" + json_escape(wide_to_utf8(d.val3.empty() ? L"0" : d.val3)) + "\"}");
         }
+    } else if (action == "camera_settings") {
+        for (const auto& cam : st->cameras) {
+            if (cam.id != payload) continue;
+            FormDialogData d;
+            d.title = L"Индивидуальные настройки камеры";
+            d.subtitle = utf8_to_wide(cam.name + " · " + cam.zone);
+            d.label1 = L"Порог совпадения (45–96):";
+            d.label2 = L"Частота кадров (1–15 FPS):";
+            d.label3 = L"Разрешение (1280x720 / 960x540 / 640x360):";
+            d.val1 = std::to_wstring(cam.threshold_pct);
+            d.val2 = std::to_wstring(cam.fps);
+            d.val3 = utf8_to_wide(cam.resolution);
+            d.ok_text = L"Сохранить";
+            d.dpi_scale = st->dpi_scale;
+            d.pal = st->pal;
+            if (prompt_form_dialog(st->hwnd, d)) {
+                try {
+                    const int threshold = std::clamp(std::stoi(d.val1), 45, 96);
+                    const int fps = std::clamp(std::stoi(d.val2), 1, 15);
+                    const std::string resolution = wide_to_utf8(d.val3);
+                    st->bridge->send_command(
+                        "{\"cmd\":\"update_camera_settings\",\"id\":" + std::to_string(cam.id) +
+                        ",\"threshold_pct\":" + std::to_string(threshold) +
+                        ",\"fps\":" + std::to_string(fps) +
+                        ",\"resolution\":\"" + json_escape(resolution) + "\"}");
+                } catch (...) {
+                    show_toast(st, "Некорректные настройки камеры", "error");
+                }
+            }
+            break;
+        }
+    } else if (action == "connect_camera") {
+        st->bridge->send_command("{\"cmd\":\"connect_camera\",\"id\":" + std::to_string(payload) + "}");
+    } else if (action == "disconnect_camera") {
+        st->bridge->send_command("{\"cmd\":\"disconnect_camera\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "delete_camera") {
         st->bridge->send_command("{\"cmd\":\"delete_camera\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "select_camera_item") {
@@ -2401,7 +2559,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
         st->cfg.camera_index = std::max(0, st->cfg.camera_index - 1);
         save_app_config(st->ini_path, st->cfg);
     } else if (action == "cam_inc") {
-        st->cfg.camera_index = std::min(5, st->cfg.camera_index + 1);
+        st->cfg.camera_index = std::min(64, st->cfg.camera_index + 1);
         save_app_config(st->ini_path, st->cfg);
     } else if (action == "thr_dec") {
         st->cfg.threshold_pct = std::max(45, st->cfg.threshold_pct - 2);
@@ -2573,6 +2731,7 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             if (!st) break;
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             const int step = (delta > 0) ? -48 : 48;
+            if (st->page == PageId::Home) st->scroll_camera_grid = std::max(0, st->scroll_camera_grid + step);
             if (st->page == PageId::People) st->scroll_people = std::max(0, st->scroll_people + step);
             if (st->page == PageId::Journal) st->scroll_journal = std::max(0, st->scroll_journal + step);
             if (st->page == PageId::Accounts) st->scroll_accounts = std::max(0, st->scroll_accounts + step);

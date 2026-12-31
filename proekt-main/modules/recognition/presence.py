@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Dict, Tuple
 
@@ -15,17 +16,16 @@ class PresenceTracker:
         self.person_cooldown_sec = float(person_cooldown_sec)
         self.unknown_cooldown_sec = float(unknown_cooldown_sec)
         self._last_seen_ts: Dict[str, float] = {}
+        self._lock = threading.Lock()
 
     def should_record(self, key: str, is_unknown: bool = False, force: bool = False, now_ts: float | None = None) -> bool:
         now = time.time() if now_ts is None else now_ts
-        if force:
-            self._last_seen_ts[key] = now
-            return True
         cooldown = self.unknown_cooldown_sec if is_unknown else self.person_cooldown_sec
-        if now - self._last_seen_ts.get(key, 0.0) > cooldown:
-            self._last_seen_ts[key] = now
-            return True
-        return False
+        with self._lock:
+            if force or now - self._last_seen_ts.get(key, 0.0) > cooldown:
+                self._last_seen_ts[key] = now
+                return True
+            return False
 
     @staticmethod
     def next_state(currently_inside: bool) -> Tuple[bool, str]:

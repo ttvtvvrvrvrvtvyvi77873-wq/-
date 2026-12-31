@@ -1,12 +1,12 @@
 """
 Векторное описание и сравнение лиц (`modules/recognition/matcher.py`).
 
-v6.0 — ONNX ArcFace (insightface + onnxruntime):
+Актуальный движок — ONNX ArcFace (insightface + onnxruntime):
 - Если установлены `insightface` + `onnxruntime`, эмбеддинги строятся моделью
   ArcFace (512d, точность ~99%, RAM ~800 МБ вместо ~5 ГБ у DeepFace/TensorFlow).
-- DeepFace / TensorFlow больше НЕ используются: тяжёлый стек можно не ставить.
+- DeepFace / TensorFlow остаются в закреплённом runtime для совместимости и legacy-функций; основной путь эмбеддингов не зависит от них.
 - Fallback без ONNX: лёгкий 200-мерный дескриптор (CLAHE + HOG-lite + контраст + Lab),
-  чтобы система оставалась работоспособной на минимальной установке (только OpenCV).
+  чтобы система сохраняла совместимость при недоступности ONNX.
 
 DESCRIPTOR_VERSION автоматически зависит от активного движка:
   3 = ONNX ArcFace (512d), 2 = классический 200d. Старые эталоны пересчитываются при старте.
@@ -30,6 +30,7 @@ logger = logging.getLogger("matcher")
 
 ONNX_ENGINE_READY = False
 _ONNX_LOCK = threading.Lock()
+_ONNX_INFERENCE_LOCK = threading.Lock()
 _ONNX_MODEL: Any = None
 _ONNX_PROBE_DONE = False
 
@@ -106,32 +107,33 @@ def _l2_norm(vec: Any) -> Any:
 
 
 def compute_face_descriptor_onnx(bgr_crop: Any) -> Optional[List[float]]:
-    """512d эмбеддинг ArcFace через insightface (ALIGN_MODULE.get_aligned_face + recognition)."""
+    """512d эмбеддинг ArcFace через insightface (потокобезопасный singleton)."""
     model = _try_init_onnx_engine()
     if model is None or not _det.CV2_OK or bgr_crop is None or getattr(bgr_crop, "size", 0) == 0:
         return None
     try:
-        rec = getattr(model, "models", {}).get("recognition") if hasattr(model, "models") else None
-        emb = None
-        if rec is not None:
-            try:
-                from insightface.utils import face_align  # type: ignore
+        with _ONNX_INFERENCE_LOCK:
+            rec = getattr(model, "models", {}).get("recognition") if hasattr(model, "models") else None
+            emb = None
+            if rec is not None:
+                try:
+                    from insightface.utils import face_align  # type: ignore
 
-                dets = model.det_model.detect(bgr_crop) if getattr(model, "det_model", None) is not None else None
-                if dets is not None and len(dets) > 0:
-                    det = max(dets, key=lambda d: (d[2] - d[0]) * (d[3] - d[1]))
-                    aligned = face_align.norm_crop(bgr_crop, landmark=det.landmark.astype("float32"), image_size=112)
-                    emb = rec.get_feat(aligned)
-            except Exception:
-                emb = None
-        if emb is None:
-            faces = model.get(bgr_crop)
-            if not faces:
-                return None
-            best = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
-            emb = best.normed_embedding
-        vec = [round(float(x), 6) for x in list(emb)]
-        return vec if vec else None
+                    dets = model.det_model.detect(bgr_crop) if getattr(model, "det_model", None) is not None else None
+                    if dets is not None and len(dets) > 0:
+                        det = max(dets, key=lambda d: (d[2] - d[0]) * (d[3] - d[1]))
+                        aligned = face_align.norm_crop(bgr_crop, landmark=det.landmark.astype("float32"), image_size=112)
+                        emb = rec.get_feat(aligned)
+                except Exception:
+                    emb = None
+            if emb is None:
+                faces = model.get(bgr_crop)
+                if not faces:
+                    return None
+                best = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+                emb = best.normed_embedding
+            vec = [round(float(x), 6) for x in list(emb)]
+            return vec if vec else None
     except Exception:
         return None
 

@@ -20,6 +20,7 @@ class AccountStatus(str, Enum):
     PENDING = "pending"
     APPROVED = "approved"
     BLOCKED = "blocked"
+    DECLINED = "declined"
 
 
 CONTROL_PLANE_ONLY_MESSAGE = (
@@ -66,6 +67,12 @@ def assert_account_can_login(user: Optional[Dict[str, object]]) -> Tuple[bool, s
         return (
             False,
             "Учётная запись заблокирована администратором в локальной консоли Cerberus.exe.",
+            403,
+        )
+    if status == AccountStatus.DECLINED.value:
+        return (
+            False,
+            "Предыдущая заявка отклонена. Вы можете отправить новую заявку с тем же email.",
             403,
         )
     return True, "", 200
